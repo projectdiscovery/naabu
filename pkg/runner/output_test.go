@@ -317,3 +317,10 @@ func TestVendorFromMAC(t *testing.T) {
 	// 00:00:0C is a well-known IEEE OUI assigned to Cisco
 	assert.Contains(t, vendorFromMAC("00:00:0c:aa:bb:cc"), "Cisco")
 }
+
+func TestWriteHostOutputIPv6(t *testing.T) {
+	ports := []*port.Port{{Port: 80, Protocol: protocol.TCP}}
+	buf := bytes.NewBufferString("")
+	assert.Nil(t, WriteHostOutput("2001:db8::1", ports, false, "", buf))
+	assert.Equal(t, "[2001:db8::1]:80\n", buf.String())
+}
