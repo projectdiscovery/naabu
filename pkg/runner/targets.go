@@ -141,8 +141,11 @@ func (r *Runner) AddTarget(target string) error {
 	if target == "" {
 		return nil
 	}
+	// URLs are resolved as hosts, never expanded as ASNs: a URL host that
+	// happens to look like "AS15169" must not trigger a full ASN expansion.
+	isURL := strings.Contains(target, "://")
 	target = normalizeTarget(target)
-	if asn.IsASN(target) {
+	if !isURL && asn.IsASN(target) {
 		// Get CIDRs for ASN
 		cidrs, err := asn.GetCIDRsForASNNum(target)
 		if err != nil {
@@ -221,6 +224,10 @@ func (r *Runner) AddTarget(target string) error {
 					if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), target); err != nil {
 						gologger.Warning().Msgf("%s\n", err)
 					}
+				} else if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, port), target); err != nil {
+					// keep the hostname reachable for the ip:port target so
+					// output does not fall back to the bare IP
+					gologger.Warning().Msgf("%s\n", err)
 				}
 			} else {
 				r.streamChannel <- Target{Cidr: iputil.ToCidr(ip).String()}
@@ -230,7 +237,10 @@ func (r *Runner) AddTarget(target string) error {
 			}
 		} else if hasPort {
 			if len(r.options.Ports) > 0 {
-				if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), target); err != nil {
+				// The configured port list is scanned, not the input port, so
+				// store the bare host instead of labeling every scanned port
+				// with the input's port.
+				if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), host); err != nil {
 					gologger.Warning().Msgf("%s\n", err)
 				}
 			} else {

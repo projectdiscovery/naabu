@@ -712,10 +712,22 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 		httpClient := retryablehttp.NewClient(retryablehttp.DefaultOptionsSingle)
 		r.scanner.ListenHandler.Phase.Set(scan.Scan)
 		for target := range r.streamChannel {
-			if err := r.scanner.IPRanger.Add(target.Cidr); err != nil {
+			// ip:port targets carry no CIDR; derive one from the IP, since
+			// IPAddressesAsStream on an empty CIDR returns no usable channel.
+			cidr := target.Cidr
+			if cidr == "" && target.Ip != "" {
+				if c := iputil.ToCidr(target.Ip); c != nil {
+					cidr = c.String()
+				}
+			}
+			if cidr == "" {
+				gologger.Warning().Msgf("Couldn't derive a CIDR for target %s:%s\n", target.Ip, target.Port)
+				continue
+			}
+			if err := r.scanner.IPRanger.Add(cidr); err != nil {
 				gologger.Warning().Msgf("Couldn't track %s in scan results: %s\n", target, err)
 			}
-			ipStream, _ := mapcidr.IPAddressesAsStream(target.Cidr)
+			ipStream, _ := mapcidr.IPAddressesAsStream(cidr)
 			for ip := range ipStream {
 				if r.isExcluded(ip) {
 					continue
