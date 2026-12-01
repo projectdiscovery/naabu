@@ -309,13 +309,22 @@ func (r *Runner) recoverHostnames(ip string, ports []*port.Port, dt []string) {
 	}
 	for _, p := range ports {
 		ipPort := net.JoinHostPort(ip, fmt.Sprint(p.Port))
-		if dtOthers, ok := r.scanner.IPRanger.Hosts.Get(ipPort); ok {
-			if otherName, _, err := net.SplitHostPort(string(dtOthers)); err == nil {
-				for idx, ipCandidate := range dt {
-					if iputil.IsIP(ipCandidate) {
-						dt[idx] = otherName
-					}
-				}
+		dtOthers, ok := r.scanner.IPRanger.Hosts.Get(ipPort)
+		if !ok {
+			// Passive results can surface on ports that were never registered
+			// (reported by Shodan); fall back to the bare-IP key.
+			dtOthers, ok = r.scanner.IPRanger.Hosts.Get(ip)
+		}
+		if !ok {
+			continue
+		}
+		otherName := string(dtOthers)
+		if name, _, err := net.SplitHostPort(otherName); err == nil {
+			otherName = name
+		}
+		for idx, ipCandidate := range dt {
+			if iputil.IsIP(ipCandidate) {
+				dt[idx] = otherName
 			}
 		}
 	}

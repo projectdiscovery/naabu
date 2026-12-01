@@ -1049,6 +1049,29 @@ func TestHostsForIPUsesStoreWhenHostnames(t *testing.T) {
 	require.Equal(t, []string{"example.com"}, rec)
 }
 
+// TestRecoverHostnamesBareIPFallback ensures that a passive result reported
+// on a port with no registered ip:port metadata still recovers the hostname
+// via the bare-IP key.
+func TestRecoverHostnamesBareIPFallback(t *testing.T) {
+	options := &Options{
+		Host:      []string{"192.168.1.0/24"},
+		Ports:     "80",
+		ScanType:  ConnectScan,
+		IPVersion: []string{"4"},
+	}
+	runner, err := NewRunner(options)
+	require.NoError(t, err)
+	defer func() { _ = runner.Close() }()
+	require.NoError(t, runner.Load())
+
+	runner.hasHostnames.Store(true)
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.9", "example.com:8443"))
+
+	rec := []string{"203.0.113.9"}
+	runner.recoverHostnames("203.0.113.9", []*port.Port{{Port: 443, Protocol: protocol.TCP}}, rec)
+	require.Equal(t, []string{"example.com"}, rec)
+}
+
 func TestFinalJSONCSVToStdout(t *testing.T) {
 	cases := []struct {
 		name string

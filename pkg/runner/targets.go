@@ -220,7 +220,13 @@ func (r *Runner) AddTarget(target string) error {
 			if hasPort {
 				r.streamChannel <- Target{Ip: ip, Port: port}
 				if len(r.options.Ports) > 0 {
-					r.streamChannel <- Target{Cidr: iputil.ToCidr(ip).String()}
+					// Active streaming needs the /32 record so the configured
+					// port list is scanned. In passive mode the ip:port record
+					// already derives this /32, and emitting both issues two
+					// Shodan lookups for the same IP.
+					if !r.options.Passive {
+						r.streamChannel <- Target{Cidr: iputil.ToCidr(ip).String()}
+					}
 					if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), target); err != nil {
 						gologger.Warning().Msgf("%s\n", err)
 					}
@@ -228,6 +234,16 @@ func (r *Runner) AddTarget(target string) error {
 					// keep the hostname reachable for the ip:port target so
 					// output does not fall back to the bare IP
 					gologger.Warning().Msgf("%s\n", err)
+				}
+				if r.options.Passive && len(r.options.Ports) == 0 {
+					// Passive results surface on whatever ports Shodan reports,
+					// not necessarily the input port, so also register the bare
+					// IP; recoverHostnames falls back to it when no ip:port key
+					// matches. (The configured-ports branch above already
+					// registers the bare IP.)
+					if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), target); err != nil {
+						gologger.Warning().Msgf("%s\n", err)
+					}
 				}
 			} else {
 				r.streamChannel <- Target{Cidr: iputil.ToCidr(ip).String()}

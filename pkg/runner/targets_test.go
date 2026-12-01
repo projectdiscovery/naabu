@@ -119,3 +119,53 @@ func TestLoadStreamsStdinBeforeEOF(t *testing.T) {
 	require.NoError(t, pw.Close())
 	require.NoError(t, <-done)
 }
+
+// TestAddTargetPassiveStreamEmitsSingleRecord ensures that in passive stream
+// mode an ip:port target with a configured port list emits only the ip:port
+// record; the /32 fallback is derived in the passive loop, and a second record
+// would duplicate the Shodan lookup for the same IP.
+func TestAddTargetPassiveStreamEmitsSingleRecord(t *testing.T) {
+	ipranger, err := ipranger.New()
+	require.NoError(t, err)
+	defer func() { _ = ipranger.Close() }()
+
+	r := &Runner{
+		options:       &Options{Stream: true, Passive: true, Ports: "443"},
+		scanner:       &scan.Scanner{IPRanger: ipranger},
+		streamChannel: make(chan Target, 2),
+	}
+	require.NoError(t, r.AddTarget("192.0.2.1:8080"))
+
+	select {
+	case target := <-r.streamChannel:
+		require.Equal(t, "192.0.2.1", target.Ip)
+		require.Equal(t, "8080", target.Port)
+	default:
+		t.Fatal("expected the ip:port record")
+	}
+	select {
+	case target := <-r.streamChannel:
+		t.Fatalf("passive mode must not emit a second record, got %+v", target)
+	default:
+	}
+}
+
+// TestAddTargetPassiveRegistersBareIP ensures passive ip:port targets register
+// hostname metadata under the bare IP too, so results Shodan reports on other
+// ports still recover the hostname.
+func TestAddTargetPassiveRegistersBareIP(t *testing.T) {
+	ipranger, err := ipranger.New()
+	require.NoError(t, err)
+	defer func() { _ = ipranger.Close() }()
+
+	r := &Runner{
+		options:       &Options{Stream: true, Passive: true},
+		scanner:       &scan.Scanner{IPRanger: ipranger},
+		streamChannel: make(chan Target, 1),
+	}
+	require.NoError(t, r.AddTarget("192.0.2.2:8443"))
+
+	dt, ok := ipranger.Hosts.Get("192.0.2.2")
+	require.True(t, ok, "bare-IP metadata must be registered for passive targets")
+	require.Equal(t, "192.0.2.2:8443", string(dt))
+}
