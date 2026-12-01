@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"reflect"
 	"strconv"
 	"strings"
@@ -228,9 +229,7 @@ func WriteHostOutput(host string, ports []*port.Port, outputCDN bool, cdnName st
 	sb := &strings.Builder{}
 
 	for _, p := range ports {
-		sb.WriteString(host)
-		sb.WriteString(":")
-		sb.WriteString(strconv.Itoa(p.Port))
+		sb.WriteString(net.JoinHostPort(host, strconv.Itoa(p.Port)))
 		if serviceInfo := formatServiceInfo(p.Service); serviceInfo != "" {
 			sb.WriteString(" [")
 			sb.WriteString(serviceInfo)
