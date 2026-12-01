@@ -16,16 +16,16 @@ require (
 	github.com/projectdiscovery/cdncheck v1.4.0
 	github.com/projectdiscovery/clistats v0.1.11
 	github.com/projectdiscovery/dnsx v1.3.1
-	github.com/projectdiscovery/fdmax v0.0.7
+	github.com/projectdiscovery/fdmax v0.0.8
 	github.com/projectdiscovery/freeport v0.0.8
-	github.com/projectdiscovery/goflags v0.2.2
+	github.com/projectdiscovery/goflags v0.2.3
 	github.com/projectdiscovery/gologger v1.1.77
-	github.com/projectdiscovery/ipranger v0.0.74
+	github.com/projectdiscovery/ipranger v0.0.75
 	github.com/projectdiscovery/mapcidr v1.1.97
 	github.com/projectdiscovery/networkpolicy v0.1.60
-	github.com/projectdiscovery/ratelimit v0.1.0
-	github.com/projectdiscovery/retryabledns v1.0.120
-	github.com/projectdiscovery/retryablehttp-go v1.3.36
+	github.com/projectdiscovery/ratelimit v0.1.1
+	github.com/projectdiscovery/retryabledns v1.0.121
+	github.com/projectdiscovery/retryablehttp-go v1.3.37
 	github.com/projectdiscovery/uncover v1.2.1
 	github.com/projectdiscovery/utils v0.11.17
 	github.com/remeh/sizedwaitgroup v1.0.0
@@ -78,8 +78,8 @@ require (
 	github.com/muesli/termenv v0.15.3-0.20240618155329-98d742f6907a // indirect
 	github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55 // indirect
 	github.com/projectdiscovery/asnmap v1.2.0 // indirect
-	github.com/projectdiscovery/fastdialer v0.6.3 // indirect
-	github.com/projectdiscovery/hmap v0.0.105 // indirect
+	github.com/projectdiscovery/fastdialer v0.6.5 // indirect
+	github.com/projectdiscovery/hmap v0.0.106 // indirect
 	github.com/projectdiscovery/machineid v0.0.0-20250715113114-c77eb3567582 // indirect
 	github.com/refraction-networking/utls v1.8.2 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
