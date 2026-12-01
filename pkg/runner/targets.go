@@ -141,6 +141,7 @@ func (r *Runner) AddTarget(target string) error {
 	if target == "" {
 		return nil
 	}
+	target = normalizeTarget(target)
 	if asn.IsASN(target) {
 		// Get CIDRs for ASN
 		cidrs, err := asn.GetCIDRsForASNNum(target)

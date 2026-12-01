@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/projectdiscovery/gologger"
@@ -101,4 +103,22 @@ func getPort(target string) (string, string, bool) {
 	}
 
 	return target, "", false
+}
+
+// normalizeTarget reduces a URL target such as https://example.com:8443/path
+// to host or host:port, the only forms the scanner can resolve. Targets
+// without a scheme are returned unchanged. A port is kept only when the URL
+// states one, because a scheme alone is not a request to scan its default port.
+func normalizeTarget(target string) string {
+	if !strings.Contains(target, "://") {
+		return target
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.Hostname() == "" {
+		return target
+	}
+	if port := u.Port(); port != "" {
+		return net.JoinHostPort(u.Hostname(), port)
+	}
+	return u.Hostname()
 }

@@ -49,6 +49,39 @@ func Test_AddTarget(t *testing.T) {
 	// require.Nil(t, err, "ASN incorrectly parsed")
 }
 
+func TestNormalizeTarget(t *testing.T) {
+	cases := map[string]string{
+		"example.com":                    "example.com",
+		"example.com:8080":               "example.com:8080",
+		"127.0.0.1/24":                   "127.0.0.1/24",
+		"https://example.com":            "example.com",
+		"http://example.com/":            "example.com",
+		"https://example.com:8443/a?b=c": "example.com:8443",
+		"https://user:pw@example.com/x":  "example.com",
+		"http://127.0.0.1:8080/path":     "127.0.0.1:8080",
+		"http://[2001:db8::1]:8080/path": "[2001:db8::1]:8080",
+		"https://[2001:db8::1]/":         "2001:db8::1",
+		"://":                            "://",
+	}
+	for in, want := range cases {
+		require.Equal(t, want, normalizeTarget(in), in)
+	}
+}
+
+func Test_AddTargetURL(t *testing.T) {
+	ipranger, _ := ipranger.New()
+	defer func() { _ = ipranger.Close() }()
+
+	r := &Runner{
+		options: &Options{},
+		scanner: &scan.Scanner{IPRanger: ipranger},
+	}
+	require.NoError(t, r.AddTarget("http://127.0.0.1:8080/login"))
+	require.True(t, ipranger.Contains("127.0.0.1:8080"))
+	require.NoError(t, r.AddTarget("https://127.0.0.2/"))
+	require.True(t, ipranger.Contains("127.0.0.2"))
+}
+
 // TestLoadStreamsStdinBeforeEOF ensures stream mode scans a piped target while
 // the producer is still writing. Buffering stdin into a file first would not
 // deliver the target until the pipe closes.
