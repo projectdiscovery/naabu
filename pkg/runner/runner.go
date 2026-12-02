@@ -507,9 +507,9 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 						_ = r.unique.Set(hostPort, struct{}{})
 					}
 					if r.options.OutputCDN && isCDNIP {
-						gologger.Silent().Msgf("%s:%d [%s]\n", host, p.Port, cdnName)
+						gologger.Silent().Msgf("%s [%s]\n", net.JoinHostPort(host, strconv.Itoa(p.Port)), cdnName)
 					} else {
-						gologger.Silent().Msgf("%s:%d\n", host, p.Port)
+						gologger.Silent().Msgf("%s\n", net.JoinHostPort(host, strconv.Itoa(p.Port)))
 					}
 				}
 			}
@@ -1894,7 +1894,7 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 				// Print enriched plain text for -sV mode (before summary)
 				if r.options.ServiceVersion && !r.options.JSON && !r.options.CSV && !r.options.DisableStdout {
 					for _, p := range ports {
-						hostPort := fmt.Sprintf("%s:%d", host, p.Port)
+						hostPort := net.JoinHostPort(host, strconv.Itoa(p.Port))
 						if _, seen := hostPortPrinted[hostPort]; seen {
 							continue
 						}
