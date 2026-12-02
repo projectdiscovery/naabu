@@ -167,5 +167,25 @@ func TestAddTargetPassiveRegistersBareIP(t *testing.T) {
 
 	dt, ok := ipranger.Hosts.Get("192.0.2.2")
 	require.True(t, ok, "bare-IP metadata must be registered for passive targets")
-	require.Equal(t, "192.0.2.2:8443", string(dt))
+	require.Equal(t, "192.0.2.2", string(dt))
+}
+
+// TestAddTargetStreamPortsRegistersBareHost ensures that with a configured port
+// list the bare-IP metadata holds the host without the input's port, so output
+// does not print it with a second port appended.
+func TestAddTargetStreamPortsRegistersBareHost(t *testing.T) {
+	ipranger, err := ipranger.New()
+	require.NoError(t, err)
+	defer func() { _ = ipranger.Close() }()
+
+	r := &Runner{
+		options:       &Options{Stream: true, Passive: true, Ports: "443"},
+		scanner:       &scan.Scanner{IPRanger: ipranger},
+		streamChannel: make(chan Target, 1),
+	}
+	require.NoError(t, r.AddTarget("192.0.2.3:8443"))
+
+	dt, ok := ipranger.Hosts.Get("192.0.2.3")
+	require.True(t, ok)
+	require.Equal(t, "192.0.2.3", string(dt))
 }

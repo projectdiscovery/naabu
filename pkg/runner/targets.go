@@ -227,7 +227,7 @@ func (r *Runner) AddTarget(target string) error {
 					if !r.options.Passive {
 						r.streamChannel <- Target{Cidr: iputil.ToCidr(ip).String()}
 					}
-					if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), target); err != nil {
+					if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), host); err != nil {
 						gologger.Warning().Msgf("%s\n", err)
 					}
 				} else if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, port), target); err != nil {
@@ -241,7 +241,7 @@ func (r *Runner) AddTarget(target string) error {
 					// IP; recoverHostnames falls back to it when no ip:port key
 					// matches. (The configured-ports branch above already
 					// registers the bare IP.)
-					if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), target); err != nil {
+					if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), host); err != nil {
 						gologger.Warning().Msgf("%s\n", err)
 					}
 				}

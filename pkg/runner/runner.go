@@ -318,7 +318,9 @@ func (r *Runner) recoverHostnames(ip string, ports []*port.Port, dt []string) {
 		if !ok {
 			continue
 		}
-		otherName := string(dtOthers)
+		// metadata from several inputs resolving to the same key is
+		// comma-joined; use the first entry before stripping its port
+		otherName, _, _ := strings.Cut(string(dtOthers), ",")
 		if name, _, err := net.SplitHostPort(otherName); err == nil {
 			otherName = name
 		}

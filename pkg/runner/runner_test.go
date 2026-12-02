@@ -1072,6 +1072,36 @@ func TestRecoverHostnamesBareIPFallback(t *testing.T) {
 	require.Equal(t, []string{"example.com"}, rec)
 }
 
+// TestRecoverHostnamesCommaJoined ensures comma-joined metadata from several
+// inputs resolving to the same key yields the first hostname without its port,
+// for both the ip:port key and the bare-IP fallback.
+func TestRecoverHostnamesCommaJoined(t *testing.T) {
+	options := &Options{
+		Host:      []string{"192.168.1.0/24"},
+		Ports:     "80",
+		ScanType:  ConnectScan,
+		IPVersion: []string{"4"},
+	}
+	runner, err := NewRunner(options)
+	require.NoError(t, err)
+	defer func() { _ = runner.Close() }()
+	require.NoError(t, runner.Load())
+
+	runner.hasHostnames.Store(true)
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.10:80", "a.com:80"))
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.10:80", "b.com:80"))
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.11", "a.com:8443"))
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.11", "b.com:8443"))
+
+	rec := []string{"203.0.113.10"}
+	runner.recoverHostnames("203.0.113.10", []*port.Port{{Port: 80, Protocol: protocol.TCP}}, rec)
+	require.Equal(t, []string{"a.com"}, rec)
+
+	rec = []string{"203.0.113.11"}
+	runner.recoverHostnames("203.0.113.11", []*port.Port{{Port: 443, Protocol: protocol.TCP}}, rec)
+	require.Equal(t, []string{"a.com"}, rec)
+}
+
 func TestFinalJSONCSVToStdout(t *testing.T) {
 	cases := []struct {
 		name string
