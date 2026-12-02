@@ -324,6 +324,11 @@ func (r *Runner) recoverHostnames(ip string, ports []*port.Port, dt []string) {
 		if name, _, err := net.SplitHostPort(otherName); err == nil {
 			otherName = name
 		}
+		// the name is already emitted for this IP; rewriting the IP entry
+		// would print it twice and drop the IP output
+		if slices.Contains(dt, otherName) {
+			continue
+		}
 		for idx, ipCandidate := range dt {
 			if iputil.IsIP(ipCandidate) {
 				dt[idx] = otherName
