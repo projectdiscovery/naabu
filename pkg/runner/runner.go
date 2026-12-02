@@ -485,9 +485,9 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 					_, _ = fmt.Fprintf(&buffer, "%s\n", b)
 				} else if r.options.CSV {
 					r.csvHeaderOnce.Do(func() {
-						writeCSVHeaders(data, writer, r.options.ExcludeOutputFields)
+						_ = writeCSVHeaders(data, writer, r.options.ExcludeOutputFields)
 					})
-					writeCSVRow(data, writer, r.options.ExcludeOutputFields)
+					_ = writeCSVRow(data, writer, r.options.ExcludeOutputFields)
 				}
 			}
 		}
@@ -1950,10 +1950,10 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 							_, _ = fmt.Fprintf(&buffer, "%s\n", b)
 						} else if r.options.CSV {
 							if csvStdoutHeaderEnabled {
-								writeCSVHeaders(data, csvWriter, r.options.ExcludeOutputFields)
+								_ = writeCSVHeaders(data, csvWriter, r.options.ExcludeOutputFields)
 								csvStdoutHeaderEnabled = false
 							}
-							writeCSVRow(data, csvWriter, r.options.ExcludeOutputFields)
+							_ = writeCSVRow(data, csvWriter, r.options.ExcludeOutputFields)
 						}
 					}
 				}
@@ -2054,10 +2054,10 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 						}
 					} else {
 						if csvStdoutHeaderEnabled {
-							writeCSVHeaders(data, writer, r.options.ExcludeOutputFields)
+							_ = writeCSVHeaders(data, writer, r.options.ExcludeOutputFields)
 							csvStdoutHeaderEnabled = false
 						}
-						writeCSVRow(data, writer, r.options.ExcludeOutputFields)
+						_ = writeCSVRow(data, writer, r.options.ExcludeOutputFields)
 						writer.Flush()
 						if !r.options.DisableStdout {
 							gologger.Silent().Msgf("%s", buffer.String())
@@ -2148,10 +2148,10 @@ func (r *Runner) outputDeadHosts(file *os.File, csvFileHeaderEnabled *bool) {
 			} else {
 				writer := csv.NewWriter(&buffer)
 				if *csvFileHeaderEnabled {
-					writeCSVHeaders(data, writer, r.options.ExcludeOutputFields)
+					_ = writeCSVHeaders(data, writer, r.options.ExcludeOutputFields)
 					*csvFileHeaderEnabled = false
 				}
-				writeCSVRow(data, writer, r.options.ExcludeOutputFields)
+				_ = writeCSVRow(data, writer, r.options.ExcludeOutputFields)
 				writer.Flush()
 			}
 

@@ -164,10 +164,10 @@ func (r *Runner) closedRecords(host, ip string, closed []*port.Port, csvHeader *
 			continue
 		}
 		if *csvHeader {
-			writeCSVHeaders(data, writer, r.options.ExcludeOutputFields)
+			_ = writeCSVHeaders(data, writer, r.options.ExcludeOutputFields)
 			*csvHeader = false
 		}
-		writeCSVRow(data, writer, r.options.ExcludeOutputFields)
+		_ = writeCSVRow(data, writer, r.options.ExcludeOutputFields)
 	}
 	writer.Flush()
 	return buffer.String()

@@ -322,12 +322,18 @@ func writeCsvOutputWithOS(host, ip, macAddress string, osfp *result.OSFingerprin
 		data.IsCDNIP = isCdn
 		data.CDNName = cdnName
 	}
+	var firstErr error
+	keepFirst := func(err error) {
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
 	if header {
-		writeCSVHeaders(data, encoder, excludedFields)
+		keepFirst(writeCSVHeaders(data, encoder, excludedFields))
 	}
 
 	if len(ports) == 0 {
-		writeCSVRow(data, encoder, excludedFields)
+		keepFirst(writeCSVRow(data, encoder, excludedFields))
 	} else {
 		for _, p := range ports {
 			data.Port = p.Port
@@ -337,36 +343,43 @@ func writeCsvOutputWithOS(host, ip, macAddress string, osfp *result.OSFingerprin
 
 			copyServiceFields(data, p.Service)
 
-			writeCSVRow(data, encoder, excludedFields)
+			keepFirst(writeCSVRow(data, encoder, excludedFields))
 		}
 	}
+	// csv.Writer buffers: a failed write to the underlying writer is only
+	// reported by Flush/Error, so it must be checked here.
 	encoder.Flush()
-	return nil
+	keepFirst(encoder.Error())
+	return firstErr
 }
 
-func writeCSVHeaders(data *Result, writer *csv.Writer, excludedFields []string) {
+func writeCSVHeaders(data *Result, writer *csv.Writer, excludedFields []string) error {
 	headers, err := data.CSVHeaders(excludedFields)
 	if err != nil {
 		gologger.Error().Msg(err.Error())
-		return
+		return err
 	}
 
 	if err := writer.Write(headers); err != nil {
 		errMsg := errors.Wrap(err, "Could not write headers")
 		gologger.Error().Msg(errMsg.Error())
+		return errMsg
 	}
+	return nil
 }
 
-func writeCSVRow(data *Result, writer *csv.Writer, excludedFields []string) {
+func writeCSVRow(data *Result, writer *csv.Writer, excludedFields []string) error {
 	rowData, err := data.CSVFields(excludedFields)
 	if err != nil {
 		gologger.Error().Msg(err.Error())
-		return
+		return err
 	}
 	if err := writer.Write(rowData); err != nil {
 		errMsg := errors.Wrap(err, "Could not write row")
 		gologger.Error().Msg(errMsg.Error())
+		return errMsg
 	}
+	return nil
 }
 
 // setOS copies the host's OS fingerprint, if any, into the output fields.
