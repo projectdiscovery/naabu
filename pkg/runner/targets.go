@@ -141,7 +141,11 @@ func (r *Runner) AddTarget(target string) error {
 	if target == "" {
 		return nil
 	}
-	if asn.IsASN(target) {
+	// URLs are resolved as hosts, never expanded as ASNs: a URL host that
+	// happens to look like "AS15169" must not trigger a full ASN expansion.
+	isURL := strings.Contains(target, "://")
+	target = normalizeTarget(target)
+	if !isURL && asn.IsASN(target) {
 		// Get CIDRs for ASN
 		cidrs, err := asn.GetCIDRsForASNNum(target)
 		if err != nil {
@@ -216,8 +220,28 @@ func (r *Runner) AddTarget(target string) error {
 			if hasPort {
 				r.streamChannel <- Target{Ip: ip, Port: port}
 				if len(r.options.Ports) > 0 {
-					r.streamChannel <- Target{Cidr: iputil.ToCidr(ip).String()}
-					if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), target); err != nil {
+					// Active streaming needs the /32 record so the configured
+					// port list is scanned. In passive mode the ip:port record
+					// already derives this /32, and emitting both issues two
+					// Shodan lookups for the same IP.
+					if !r.options.Passive {
+						r.streamChannel <- Target{Cidr: iputil.ToCidr(ip).String()}
+					}
+					if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), host); err != nil {
+						gologger.Warning().Msgf("%s\n", err)
+					}
+				} else if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, port), target); err != nil {
+					// keep the hostname reachable for the ip:port target so
+					// output does not fall back to the bare IP
+					gologger.Warning().Msgf("%s\n", err)
+				}
+				if r.options.Passive && len(r.options.Ports) == 0 {
+					// Passive results surface on whatever ports Shodan reports,
+					// not necessarily the input port, so also register the bare
+					// IP; recoverHostnames falls back to it when no ip:port key
+					// matches. (The configured-ports branch above already
+					// registers the bare IP.)
+					if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), host); err != nil {
 						gologger.Warning().Msgf("%s\n", err)
 					}
 				}
@@ -229,7 +253,10 @@ func (r *Runner) AddTarget(target string) error {
 			}
 		} else if hasPort {
 			if len(r.options.Ports) > 0 {
-				if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), target); err != nil {
+				// The configured port list is scanned, not the input port, so
+				// store the bare host instead of labeling every scanned port
+				// with the input's port.
+				if err := r.scanner.IPRanger.AddHostWithMetadata(joinHostPort(ip, ""), host); err != nil {
 					gologger.Warning().Msgf("%s\n", err)
 				}
 			} else {

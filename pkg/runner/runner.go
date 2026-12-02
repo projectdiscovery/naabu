@@ -309,13 +309,29 @@ func (r *Runner) recoverHostnames(ip string, ports []*port.Port, dt []string) {
 	}
 	for _, p := range ports {
 		ipPort := net.JoinHostPort(ip, fmt.Sprint(p.Port))
-		if dtOthers, ok := r.scanner.IPRanger.Hosts.Get(ipPort); ok {
-			if otherName, _, err := net.SplitHostPort(string(dtOthers)); err == nil {
-				for idx, ipCandidate := range dt {
-					if iputil.IsIP(ipCandidate) {
-						dt[idx] = otherName
-					}
-				}
+		dtOthers, ok := r.scanner.IPRanger.Hosts.Get(ipPort)
+		if !ok {
+			// Passive results can surface on ports that were never registered
+			// (reported by Shodan); fall back to the bare-IP key.
+			dtOthers, ok = r.scanner.IPRanger.Hosts.Get(ip)
+		}
+		if !ok {
+			continue
+		}
+		// metadata from several inputs resolving to the same key is
+		// comma-joined; use the first entry before stripping its port
+		otherName, _, _ := strings.Cut(string(dtOthers), ",")
+		if name, _, err := net.SplitHostPort(otherName); err == nil {
+			otherName = name
+		}
+		// the name is already emitted for this IP; rewriting the IP entry
+		// would print it twice and drop the IP output
+		if slices.Contains(dt, otherName) {
+			continue
+		}
+		for idx, ipCandidate := range dt {
+			if iputil.IsIP(ipCandidate) {
+				dt[idx] = otherName
 			}
 		}
 	}
@@ -712,10 +728,22 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 		httpClient := retryablehttp.NewClient(retryablehttp.DefaultOptionsSingle)
 		r.scanner.ListenHandler.Phase.Set(scan.Scan)
 		for target := range r.streamChannel {
-			if err := r.scanner.IPRanger.Add(target.Cidr); err != nil {
+			// ip:port targets carry no CIDR; derive one from the IP, since
+			// IPAddressesAsStream on an empty CIDR returns no usable channel.
+			cidr := target.Cidr
+			if cidr == "" && target.Ip != "" {
+				if c := iputil.ToCidr(target.Ip); c != nil {
+					cidr = c.String()
+				}
+			}
+			if cidr == "" {
+				gologger.Warning().Msgf("Couldn't derive a CIDR for target %s:%s\n", target.Ip, target.Port)
+				continue
+			}
+			if err := r.scanner.IPRanger.Add(cidr); err != nil {
 				gologger.Warning().Msgf("Couldn't track %s in scan results: %s\n", target, err)
 			}
-			ipStream, _ := mapcidr.IPAddressesAsStream(target.Cidr)
+			ipStream, _ := mapcidr.IPAddressesAsStream(cidr)
 			for ip := range ipStream {
 				if r.isExcluded(ip) {
 					continue

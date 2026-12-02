@@ -1049,6 +1049,93 @@ func TestHostsForIPUsesStoreWhenHostnames(t *testing.T) {
 	require.Equal(t, []string{"example.com"}, rec)
 }
 
+// TestRecoverHostnamesBareIPFallback ensures that a passive result reported
+// on a port with no registered ip:port metadata still recovers the hostname
+// via the bare-IP key.
+func TestRecoverHostnamesBareIPFallback(t *testing.T) {
+	options := &Options{
+		Host:      []string{"192.168.1.0/24"},
+		Ports:     "80",
+		ScanType:  ConnectScan,
+		IPVersion: []string{"4"},
+	}
+	runner, err := NewRunner(options)
+	require.NoError(t, err)
+	defer func() { _ = runner.Close() }()
+	require.NoError(t, runner.Load())
+
+	runner.hasHostnames.Store(true)
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.9", "example.com:8443"))
+
+	rec := []string{"203.0.113.9"}
+	runner.recoverHostnames("203.0.113.9", []*port.Port{{Port: 443, Protocol: protocol.TCP}}, rec)
+	require.Equal(t, []string{"example.com"}, rec)
+}
+
+// TestRecoverHostnamesCommaJoined ensures comma-joined metadata from several
+// inputs resolving to the same key yields the first hostname without its port,
+// for both the ip:port key and the bare-IP fallback.
+func TestRecoverHostnamesCommaJoined(t *testing.T) {
+	options := &Options{
+		Host:      []string{"192.168.1.0/24"},
+		Ports:     "80",
+		ScanType:  ConnectScan,
+		IPVersion: []string{"4"},
+	}
+	runner, err := NewRunner(options)
+	require.NoError(t, err)
+	defer func() { _ = runner.Close() }()
+	require.NoError(t, runner.Load())
+
+	runner.hasHostnames.Store(true)
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.10:80", "a.com:80"))
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.10:80", "b.com:80"))
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.11", "a.com:8443"))
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.11", "b.com:8443"))
+
+	rec := []string{"203.0.113.10"}
+	runner.recoverHostnames("203.0.113.10", []*port.Port{{Port: 80, Protocol: protocol.TCP}}, rec)
+	require.Equal(t, []string{"a.com"}, rec)
+
+	rec = []string{"203.0.113.11"}
+	runner.recoverHostnames("203.0.113.11", []*port.Port{{Port: 443, Protocol: protocol.TCP}}, rec)
+	require.Equal(t, []string{"a.com"}, rec)
+}
+
+// TestRecoverHostnamesKeepsIPEntry ensures that when a hostname and its IP are
+// both targets, recovery does not rewrite the IP entry into the hostname that
+// is already present.
+func TestRecoverHostnamesKeepsIPEntry(t *testing.T) {
+	options := &Options{
+		Host:      []string{"192.168.1.0/24"},
+		Ports:     "80",
+		ScanType:  ConnectScan,
+		IPVersion: []string{"4"},
+	}
+	runner, err := NewRunner(options)
+	require.NoError(t, err)
+	defer func() { _ = runner.Close() }()
+	require.NoError(t, runner.Load())
+
+	runner.hasHostnames.Store(true)
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.12", "example.com"))
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.12", "203.0.113.12"))
+	require.NoError(t, runner.scanner.IPRanger.AddHostWithMetadata("203.0.113.12:80", "example.com:80"))
+
+	// bare-IP fallback (no ip:port key for 443)
+	dt, err := runner.hostsForIP("203.0.113.12")
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"example.com", "203.0.113.12"}, dt)
+	runner.recoverHostnames("203.0.113.12", []*port.Port{{Port: 443, Protocol: protocol.TCP}}, dt)
+	require.ElementsMatch(t, []string{"example.com", "203.0.113.12"}, dt)
+
+	// ip:port key
+	dt, err = runner.hostsForIP("203.0.113.12")
+	require.NoError(t, err)
+	runner.recoverHostnames("203.0.113.12", []*port.Port{{Port: 80, Protocol: protocol.TCP}}, dt)
+	require.ElementsMatch(t, []string{"example.com", "203.0.113.12"}, dt)
+}
+
 func TestFinalJSONCSVToStdout(t *testing.T) {
 	cases := []struct {
 		name string

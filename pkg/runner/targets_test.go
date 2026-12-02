@@ -49,6 +49,39 @@ func Test_AddTarget(t *testing.T) {
 	// require.Nil(t, err, "ASN incorrectly parsed")
 }
 
+func TestNormalizeTarget(t *testing.T) {
+	cases := map[string]string{
+		"example.com":                    "example.com",
+		"example.com:8080":               "example.com:8080",
+		"127.0.0.1/24":                   "127.0.0.1/24",
+		"https://example.com":            "example.com",
+		"http://example.com/":            "example.com",
+		"https://example.com:8443/a?b=c": "example.com:8443",
+		"https://user:pw@example.com/x":  "example.com",
+		"http://127.0.0.1:8080/path":     "127.0.0.1:8080",
+		"http://[2001:db8::1]:8080/path": "[2001:db8::1]:8080",
+		"https://[2001:db8::1]/":         "2001:db8::1",
+		"://":                            "://",
+	}
+	for in, want := range cases {
+		require.Equal(t, want, normalizeTarget(in), in)
+	}
+}
+
+func Test_AddTargetURL(t *testing.T) {
+	ipranger, _ := ipranger.New()
+	defer func() { _ = ipranger.Close() }()
+
+	r := &Runner{
+		options: &Options{},
+		scanner: &scan.Scanner{IPRanger: ipranger},
+	}
+	require.NoError(t, r.AddTarget("http://127.0.0.1:8080/login"))
+	require.True(t, ipranger.Contains("127.0.0.1:8080"))
+	require.NoError(t, r.AddTarget("https://127.0.0.2/"))
+	require.True(t, ipranger.Contains("127.0.0.2"))
+}
+
 // TestLoadStreamsStdinBeforeEOF ensures stream mode scans a piped target while
 // the producer is still writing. Buffering stdin into a file first would not
 // deliver the target until the pipe closes.
@@ -85,4 +118,74 @@ func TestLoadStreamsStdinBeforeEOF(t *testing.T) {
 
 	require.NoError(t, pw.Close())
 	require.NoError(t, <-done)
+}
+
+// TestAddTargetPassiveStreamEmitsSingleRecord ensures that in passive stream
+// mode an ip:port target with a configured port list emits only the ip:port
+// record; the /32 fallback is derived in the passive loop, and a second record
+// would duplicate the Shodan lookup for the same IP.
+func TestAddTargetPassiveStreamEmitsSingleRecord(t *testing.T) {
+	ipranger, err := ipranger.New()
+	require.NoError(t, err)
+	defer func() { _ = ipranger.Close() }()
+
+	r := &Runner{
+		options:       &Options{Stream: true, Passive: true, Ports: "443"},
+		scanner:       &scan.Scanner{IPRanger: ipranger},
+		streamChannel: make(chan Target, 2),
+	}
+	require.NoError(t, r.AddTarget("192.0.2.1:8080"))
+
+	select {
+	case target := <-r.streamChannel:
+		require.Equal(t, "192.0.2.1", target.Ip)
+		require.Equal(t, "8080", target.Port)
+	default:
+		t.Fatal("expected the ip:port record")
+	}
+	select {
+	case target := <-r.streamChannel:
+		t.Fatalf("passive mode must not emit a second record, got %+v", target)
+	default:
+	}
+}
+
+// TestAddTargetPassiveRegistersBareIP ensures passive ip:port targets register
+// hostname metadata under the bare IP too, so results Shodan reports on other
+// ports still recover the hostname.
+func TestAddTargetPassiveRegistersBareIP(t *testing.T) {
+	ipranger, err := ipranger.New()
+	require.NoError(t, err)
+	defer func() { _ = ipranger.Close() }()
+
+	r := &Runner{
+		options:       &Options{Stream: true, Passive: true},
+		scanner:       &scan.Scanner{IPRanger: ipranger},
+		streamChannel: make(chan Target, 1),
+	}
+	require.NoError(t, r.AddTarget("192.0.2.2:8443"))
+
+	dt, ok := ipranger.Hosts.Get("192.0.2.2")
+	require.True(t, ok, "bare-IP metadata must be registered for passive targets")
+	require.Equal(t, "192.0.2.2", string(dt))
+}
+
+// TestAddTargetStreamPortsRegistersBareHost ensures that with a configured port
+// list the bare-IP metadata holds the host without the input's port, so output
+// does not print it with a second port appended.
+func TestAddTargetStreamPortsRegistersBareHost(t *testing.T) {
+	ipranger, err := ipranger.New()
+	require.NoError(t, err)
+	defer func() { _ = ipranger.Close() }()
+
+	r := &Runner{
+		options:       &Options{Stream: true, Passive: true, Ports: "443"},
+		scanner:       &scan.Scanner{IPRanger: ipranger},
+		streamChannel: make(chan Target, 1),
+	}
+	require.NoError(t, r.AddTarget("192.0.2.3:8443"))
+
+	dt, ok := ipranger.Hosts.Get("192.0.2.3")
+	require.True(t, ok)
+	require.Equal(t, "192.0.2.3", string(dt))
 }
