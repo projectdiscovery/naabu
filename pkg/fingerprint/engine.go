@@ -152,7 +152,7 @@ func (e *Engine) FingerprintStream(ctx context.Context, targets <-chan Target) <
 // the endpoint confirms.
 func (e *Engine) fingerprintOne(ctx context.Context, t Target) *Result {
 	r := e.matchProbes(ctx, t)
-	if r != nil && r.Name == rpcServiceName && len(e.rpcPrograms) > 0 {
+	if r != nil && r.Name == rpcServiceName && len(e.rpcPrograms) > 0 && ctx.Err() == nil {
 		e.identifyRPCProgram(ctx, t, r)
 	}
 	return r
