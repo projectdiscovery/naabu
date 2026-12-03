@@ -50,14 +50,35 @@ const (
 
 // rpcEndpoint is a synthetic ONC RPC server at the dial boundary. A served
 // program rejects the unsupported version with PROG_MISMATCH and its version
-// range; other programs get PROG_UNAVAIL. With deny, every call gets
-// MSG_DENIED (AUTH_ERROR). With replies set, each connection answers that
-// many calls and leaves the next one unanswered, signalling stalled.
+// range; other programs get PROG_UNAVAIL. answer, when set, gives the
+// accept_stat words for every call instead. verifier is sent as an AUTH_SHORT
+// verifier. With deny, every call gets MSG_DENIED (AUTH_ERROR). With replies
+// set, each connection answers that many calls and leaves the next one
+// unanswered, signalling stalled.
 type rpcEndpoint struct {
 	programs map[uint32][2]uint32
+	answer   func(program uint32) []uint32
+	verifier []byte
 	deny     bool
 	replies  int
 	stalled  chan struct{}
+}
+
+func (ep *rpcEndpoint) acceptStat(program uint32) []uint32 {
+	if ep.answer != nil {
+		return ep.answer(program)
+	}
+	if versions, served := ep.programs[program]; served {
+		return []uint32{2, versions[0], versions[1]} // PROG_MISMATCH
+	}
+	return []uint32{1} // PROG_UNAVAIL
+}
+
+func appendWords(b []byte, words ...uint32) []byte {
+	for _, word := range words {
+		b = binary.BigEndian.AppendUint32(b, word)
+	}
+	return b
 }
 
 func (ep *rpcEndpoint) dial(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -89,20 +110,20 @@ func (ep *rpcEndpoint) serve(conn net.Conn) {
 			return
 		}
 		xid, program := binary.BigEndian.Uint32(call), binary.BigEndian.Uint32(call[12:])
-		reply := []uint32{xid, 1} // REPLY
-		versions, served := ep.programs[program]
-		switch {
-		case ep.deny:
-			reply = append(reply, 1, 1, 1) // MSG_DENIED, AUTH_ERROR, AUTH_BADCRED
-		case served:
-			reply = append(reply, 0, 0, 0, 2, versions[0], versions[1]) // MSG_ACCEPTED, AUTH_NONE verifier, PROG_MISMATCH
-		default:
-			reply = append(reply, 0, 0, 0, 1) // MSG_ACCEPTED, AUTH_NONE verifier, PROG_UNAVAIL
+		reply := appendWords(nil, xid, 1) // REPLY
+		if ep.deny {
+			reply = appendWords(reply, 1, 1, 1) // MSG_DENIED, AUTH_ERROR, AUTH_BADCRED
+		} else {
+			flavor := uint32(0) // AUTH_NONE
+			if len(ep.verifier) > 0 {
+				flavor = 2 // AUTH_SHORT
+			}
+			reply = appendWords(reply, 0, flavor, uint32(len(ep.verifier))) // MSG_ACCEPTED
+			reply = append(reply, ep.verifier...)
+			reply = append(reply, make([]byte, (4-len(ep.verifier)%4)%4)...)
+			reply = appendWords(reply, ep.acceptStat(program)...)
 		}
-		out := binary.BigEndian.AppendUint32(nil, 0x80000000|uint32(4*len(reply)))
-		for _, word := range reply {
-			out = binary.BigEndian.AppendUint32(out, word)
-		}
+		out := append(appendWords(nil, 0x80000000|uint32(len(reply))), reply...)
 		if _, err := conn.Write(out); err != nil {
 			return
 		}
@@ -126,20 +147,21 @@ func TestConfirmedRPCProgramNamesService(t *testing.T) {
 	tests := []struct {
 		name        string
 		port        int
-		programs    map[uint32][2]uint32
+		endpoint    *rpcEndpoint
 		wantName    string
 		wantVersion string
 		wantInfo    string
 	}{
-		{"NFS on the standard port", nfsPort, map[uint32][2]uint32{programNFS: {2, 4}}, "nfs", "2-4", "RPC #100003"},
-		{"NFS on a nonstandard port", nonstandardNFSPort, map[uint32][2]uint32{programNFS: {3, 4}}, "nfs", "3-4", "RPC #100003"},
-		{"portmapper", portmapperPort, map[uint32][2]uint32{programPortmapper: {2, 4}}, "rpcbind", "2-4", "RPC #100000"},
-		{"other program with one version", nonstandardRPCPort, map[uint32][2]uint32{programMountd: {3, 3}}, "mountd", "3", "RPC #100005"},
+		{"NFS on the standard port", nfsPort, &rpcEndpoint{programs: map[uint32][2]uint32{programNFS: {2, 4}}}, "nfs", "2-4", "RPC #100003"},
+		{"NFS on a nonstandard port", nonstandardNFSPort, &rpcEndpoint{programs: map[uint32][2]uint32{programNFS: {3, 4}}}, "nfs", "3-4", "RPC #100003"},
+		{"NFS replying with a padded verifier", nfsPort, &rpcEndpoint{programs: map[uint32][2]uint32{programNFS: {3, 4}}, verifier: []byte("token")}, "nfs", "3-4", "RPC #100003"},
+		{"portmapper", portmapperPort, &rpcEndpoint{programs: map[uint32][2]uint32{programPortmapper: {2, 4}}}, "rpcbind", "2-4", "RPC #100000"},
+		{"other program with one version", nonstandardRPCPort, &rpcEndpoint{programs: map[uint32][2]uint32{programMountd: {3, 3}}}, "mountd", "3", "RPC #100005"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Given an RPC endpoint that serves one program.
-			engine := rpcEngine(t, &rpcEndpoint{programs: tt.programs})
+			engine := rpcEngine(t, tt.endpoint)
 			// When the endpoint is fingerprinted.
 			got := fingerprintRPC(context.Background(), engine, tt.port)
 			// Then the confirmed program names the service, as Nmap reports it.
@@ -158,6 +180,7 @@ func TestUnconfirmedRPCOnNFSPortIsNotNFS(t *testing.T) {
 	}{
 		{"program not in nmap-rpc", &rpcEndpoint{programs: map[uint32][2]uint32{programNotInNmapRPC: {1, 1}}}},
 		{"every call denied", &rpcEndpoint{deny: true}},
+		{"every version accepted", &rpcEndpoint{answer: func(uint32) []uint32 { return []uint32{0} }}}, // SUCCESS
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -172,6 +195,16 @@ func TestUnconfirmedRPCOnNFSPortIsNotNFS(t *testing.T) {
 			require.Empty(t, got.ExtraInfo)
 		})
 	}
+}
+
+func TestRPCServerRejectingEveryProgramIsNotNFS(t *testing.T) {
+	// Given a server on TCP/2049 that answers PROG_MISMATCH for any program.
+	engine := rpcEngine(t, &rpcEndpoint{answer: func(uint32) []uint32 { return []uint32{2, 2, 4} }})
+	// When the endpoint is fingerprinted.
+	got := fingerprintRPC(context.Background(), engine, nfsPort)
+	// Then the first listed program wins, as in Nmap's rpc-grind, and NFS is not claimed.
+	require.NotNil(t, got)
+	require.Equal(t, "rpcbind", got.Name)
 }
 
 func TestStalledRPCIdentificationEndsAtProbeTimeout(t *testing.T) {
@@ -208,7 +241,8 @@ func TestCancelledRPCIdentificationReturnsPromptly(t *testing.T) {
 }
 
 func TestOversizedRPCReplyFragmentIsRejected(t *testing.T) {
-	// Given a full first fragment followed by one that claims 2 GiB.
+	// Given a full first fragment followed by one that claims 2 GiB. Only
+	// 32-bit builds overflowed here; 64-bit builds rejected it already.
 	reply := binary.BigEndian.AppendUint32(nil, rpcMaxReplySize)
 	reply = append(reply, make([]byte, rpcMaxReplySize)...)
 	reply = binary.BigEndian.AppendUint32(reply, 0xFFFFFFFF)
