@@ -1,6 +1,7 @@
 package fingerprint
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"io"
@@ -204,6 +205,18 @@ func TestCancelledRPCIdentificationReturnsPromptly(t *testing.T) {
 	// Then it returns without waiting for the probe timeout or naming NFS.
 	require.Less(t, time.Since(start), 5*time.Second)
 	require.False(t, got != nil && got.Name == "nfs", "unconfirmed endpoint reported as nfs")
+}
+
+func TestOversizedRPCReplyFragmentIsRejected(t *testing.T) {
+	// Given a full first fragment followed by one that claims 2 GiB.
+	reply := binary.BigEndian.AppendUint32(nil, rpcMaxReplySize)
+	reply = append(reply, make([]byte, rpcMaxReplySize)...)
+	reply = binary.BigEndian.AppendUint32(reply, 0xFFFFFFFF)
+	// When the record is read.
+	got, err := readRPCRecord(bytes.NewReader(reply))
+	// Then the size check rejects it before reading the fragment.
+	require.ErrorIs(t, err, errNotRPCReply)
+	require.Nil(t, got)
 }
 
 func TestLocateNmapRPCPrefersFileNextToProbes(t *testing.T) {

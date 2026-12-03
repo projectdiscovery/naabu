@@ -129,7 +129,8 @@ func readRPCRecord(r io.Reader) ([]byte, error) {
 		}
 		header := binary.BigEndian.Uint32(mark[:])
 		size := int(header &^ rpcLastFragment)
-		if len(record)+size > rpcMaxReplySize {
+		// Compare with the room left: len(record)+size overflows a 32-bit int.
+		if size > rpcMaxReplySize-len(record) {
 			return nil, errNotRPCReply
 		}
 		record = append(record, make([]byte, size)...)
