@@ -1595,6 +1595,7 @@ func (r *Runner) initServiceDetection(parentCtx context.Context) {
 	opts = append(opts, fingerprint.WithWorkers(r.options.ServiceVersionWorkers))
 	opts = append(opts, fingerprint.WithTimeout(r.options.ServiceVersionTimeout))
 	opts = append(opts, fingerprint.WithFastMode(r.options.ServiceVersionFast))
+	opts = append(opts, fingerprint.WithRPCPrograms(loadRPCPrograms(probeFile)))
 
 	if r.options.Proxy != "" {
 		proxyURL := r.options.Proxy
