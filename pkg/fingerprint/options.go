@@ -40,6 +40,15 @@ func WithDialer(d DialFunc) Option {
 	}
 }
 
+// WithRPCPrograms sets the ONC RPC programs (from nmap-rpc, in file order)
+// used to name the program behind an rpcbind match. Without them the match
+// is reported as is.
+func WithRPCPrograms(programs []RPCProgram) Option {
+	return func(e *Engine) {
+		e.rpcPrograms = programs
+	}
+}
+
 // WithIntensity sets the maximum probe rarity to use (1-9, default 7).
 func WithIntensity(level int) Option {
 	return func(e *Engine) {
