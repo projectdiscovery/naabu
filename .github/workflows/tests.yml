@@ -16,6 +16,17 @@ on:
   workflow_dispatch:
 
 jobs:
+  run-once:
+    runs-on: ubuntu-slim
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      skip: ${{ steps.run-once.outputs.skip }}
+    steps:
+      - id: run-once
+        uses: projectdiscovery/actions/run-once@v1
+
   lint:
     name: "Lint"
     uses: projectdiscovery/workflows/.github/workflows/golangci-lint.yaml@v1
@@ -25,7 +36,8 @@ jobs:
 
   tests:
     name: "Tests"
-    needs: ["lint"]
+    needs: ["lint", "run-once"]
+    if: needs.run-once.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
