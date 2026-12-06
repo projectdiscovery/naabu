@@ -22,6 +22,23 @@ func (r *Runner) loadProbeDB(path string) (*fingerprint.ProbeDB, error) {
 	return db, nil
 }
 
+// loadRPCPrograms reads the nmap-rpc file that belongs to probeFile. Without
+// it, -sV reports every RPC service as rpcbind, the probe database's label.
+func loadRPCPrograms(probeFile string) []fingerprint.RPCProgram {
+	path := fingerprint.LocateNmapRPC(probeFile)
+	if path == "" {
+		gologger.Debug().Msgf("could not find nmap-rpc, RPC programs will not be identified")
+		return nil
+	}
+	programs, err := fingerprint.ParseRPCFile(path)
+	if err != nil {
+		gologger.Warning().Msgf("could not load RPC programs from %s: %s", path, err)
+		return nil
+	}
+	gologger.Debug().Msgf("Loaded %d RPC programs from %s", len(programs), path)
+	return programs
+}
+
 // udpProbeAdapter satisfies scan.UDPProbeProvider by delegating to the
 // loaded fingerprint database. Keeping it in the runner package avoids
 // pulling pkg/fingerprint into pkg/scan and the import cycle that

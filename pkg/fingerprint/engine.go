@@ -29,7 +29,8 @@ type Engine struct {
 	fastMode       bool
 	dialer         DialFunc
 	intensityMax   int
-	matchCache     sync.Map // response hash → *matchCacheEntry (avoids re-matching identical banners)
+	rpcPrograms    []RPCProgram // nmap-rpc programs tried on rpcbind matches; nil disables identification
+	matchCache     sync.Map     // response hash → *matchCacheEntry (avoids re-matching identical banners)
 }
 
 // StreamResult is emitted by FingerprintStream for each completed target. Service is nil when no probe matched.
@@ -146,7 +147,18 @@ func (e *Engine) FingerprintStream(ctx context.Context, targets <-chan Target) <
 	return results
 }
 
-// fingerprintOne runs probes against a single target in two phases:
+// fingerprintOne identifies the service on a single target. A probe match is
+// final, except that the generic rpcbind label is narrowed to the RPC program
+// the endpoint confirms.
+func (e *Engine) fingerprintOne(ctx context.Context, t Target) *Result {
+	r := e.matchProbes(ctx, t)
+	if r != nil && r.Name == rpcServiceName && len(e.rpcPrograms) > 0 && ctx.Err() == nil {
+		e.identifyRPCProgram(ctx, t, r)
+	}
+	return r
+}
+
+// matchProbes runs probes against a single target in two phases:
 //
 // Phase 1 (parallel): NULL probe and all port-hinted probes run simultaneously.
 // The NULL probe passively listens for banners while active probes (GetRequest,
@@ -157,7 +169,7 @@ func (e *Engine) FingerprintStream(ctx context.Context, targets <-chan Target) <
 // Phase 2: non-hinted probes run in batches of four, sorted by rarity. A unique
 // softmatched service narrows later batches; conflicting softmatches keep the
 // full search. Skipped entirely in fast mode.
-func (e *Engine) fingerprintOne(ctx context.Context, t Target) *Result {
+func (e *Engine) matchProbes(ctx context.Context, t Target) *Result {
 	if e.db == nil || len(e.db.Probes) == 0 {
 		return nil
 	}
@@ -391,48 +403,51 @@ func (e *Engine) classifyProbes(targetPort int, isTLS bool) (hinted, fallback []
 	return hinted, fallback
 }
 
-// runProbe sends a single probe and tries to match the response.
-// Returns (hardMatch, softMatch). When the context is cancelled (e.g. another
-// parallel probe found a match), the connection is closed immediately to
-// unblock any in-progress reads.
-func (e *Engine) runProbe(ctx context.Context, sp *ServiceProbe, t Target, addr string, useTLS bool, waitTimeout time.Duration) (*MatchResult, *MatchResult) {
+// connect opens the connection for one probe exchange. It is closed when ctx
+// is cancelled (e.g. another parallel probe found a match) or the probe
+// timeout expires, so blocking reads return immediately instead of waiting
+// for their full timeout. The caller must call release.
+func (e *Engine) connect(ctx context.Context, t Target, addr string, useTLS bool) (net.Conn, func(), error) {
 	// Use a short connect timeout for the TCP dial, and a longer timeout for
 	// the overall probe (TLS handshake + data exchange).
 	dialCtx, dialCancel := context.WithTimeout(ctx, e.connectTimeout)
 	conn, err := e.dialer(dialCtx, "tcp", addr)
 	dialCancel()
 	if err != nil {
-		return nil, nil
+		return nil, nil, err
 	}
 
 	probeCtx, probeCancel := context.WithTimeout(ctx, e.timeout)
-	defer probeCancel()
-
 	if useTLS {
 		tlsConn := tls.Client(conn, &tls.Config{
 			InsecureSkipVerify: true,
 			ServerName:         t.Host,
 		})
 		if err := tlsConn.HandshakeContext(probeCtx); err != nil {
+			probeCancel()
 			conn.Close() //nolint:errcheck
-			return nil, nil
+			return nil, nil, err
 		}
 		conn = tlsConn
 	}
 
-	defer conn.Close() //nolint:errcheck
+	stop := context.AfterFunc(probeCtx, func() { _ = conn.Close() })
+	release := func() {
+		stop()
+		probeCancel()
+		conn.Close() //nolint:errcheck
+	}
+	return conn, release, nil
+}
 
-	// Close the connection when context is cancelled so blocking reads
-	// return immediately instead of waiting for their full timeout.
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-probeCtx.Done():
-			conn.Close() //nolint:errcheck
-		case <-done:
-		}
-	}()
+// runProbe sends a single probe and tries to match the response.
+// Returns (hardMatch, softMatch).
+func (e *Engine) runProbe(ctx context.Context, sp *ServiceProbe, t Target, addr string, useTLS bool, waitTimeout time.Duration) (*MatchResult, *MatchResult) {
+	conn, release, err := e.connect(ctx, t, addr, useTLS)
+	if err != nil {
+		return nil, nil
+	}
+	defer release()
 
 	if len(sp.Data) > 0 {
 		_ = conn.SetWriteDeadline(time.Now().Add(e.timeout))
