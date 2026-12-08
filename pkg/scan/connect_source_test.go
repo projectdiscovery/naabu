@@ -16,7 +16,7 @@ func TestConnectPortWithSourceIP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer u.Close()
+	defer func() { _ = u.Close() }()
 	go func() {
 		b := make([]byte, 100)
 		for {
@@ -29,7 +29,7 @@ func TestConnectPortWithSourceIP(t *testing.T) {
 	}()
 	l6, err6 := net.Listen("tcp", "[::1]:0")
 	if err6 == nil {
-		defer l6.Close()
+		defer func() { _ = l6.Close() }()
 	}
 
 	s := &Scanner{ListenHandler: &ListenHandler{SourceIp4: net.ParseIP("127.0.0.1")}}
