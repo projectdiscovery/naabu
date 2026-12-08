@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dlclark/regexp2"
 )
@@ -388,7 +389,7 @@ func parseMatch(s string) (*Match, error) {
 		regexOpts |= regexp2.IgnoreCase
 	}
 
-	compiled, err := regexp2.Compile(patternStr, regexOpts)
+	compiled, err := regexp2.Compile(convertPossessiveQuantifiers(patternStr), regexOpts)
 	if err != nil {
 		return nil, fmt.Errorf("compiling regex %q: %w", patternStr, err)
 	}
@@ -726,6 +727,102 @@ func hasTopLevelAlternation(pattern string) bool {
 		}
 	}
 	return false
+}
+
+// convertPossessiveQuantifiers rewrites PCRE possessive quantifiers (X*+, X++,
+// X?+, X{n,m}+), which nmap-service-probes uses but regexp2 rejects, into the
+// equivalent atomic group (?>X*). Everything else is copied unchanged.
+func convertPossessiveQuantifiers(pattern string) string {
+	if !strings.Contains(pattern, "+") {
+		return pattern
+	}
+	out := make([]byte, 0, len(pattern)+8)
+	var groups []int
+	atomStart := 0
+	i := 0
+	quantifier := func(end int) {
+		// end is the index just past the quantifier in pattern.
+		out = append(out, pattern[i:end]...)
+		i = end
+		if i < len(pattern) && pattern[i] == '?' {
+			out = append(out, '?') // lazy, not possessive
+			i++
+			return
+		}
+		if i < len(pattern) && pattern[i] == '+' {
+			i++
+			wrapped := append([]byte("(?>"), out[atomStart:]...)
+			wrapped = append(wrapped, ')')
+			out = append(out[:atomStart], wrapped...)
+		}
+	}
+	for i < len(pattern) {
+		c := pattern[i]
+		switch {
+		case c == '\\' && i+1 < len(pattern):
+			atomStart = len(out)
+			n := 2
+			switch pattern[i+1] {
+			case 'x':
+				if i+3 < len(pattern) && unhex(pattern[i+2]) >= 0 && unhex(pattern[i+3]) >= 0 {
+					n = 4
+				}
+			case 'p', 'P':
+				if i+2 < len(pattern) && pattern[i+2] == '{' {
+					if end := strings.IndexByte(pattern[i:], '}'); end > 0 {
+						n = end + 1
+					}
+				}
+			}
+			out = append(out, pattern[i:i+n]...)
+			i += n
+		case c == '[':
+			atomStart = len(out)
+			j := i + 1
+			if j < len(pattern) && pattern[j] == '^' {
+				j++
+			}
+			if j < len(pattern) && pattern[j] == ']' {
+				j++
+			}
+			for j < len(pattern) && pattern[j] != ']' {
+				if pattern[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			if j >= len(pattern) {
+				j = len(pattern) - 1
+			}
+			out = append(out, pattern[i:j+1]...)
+			i = j + 1
+		case c == '(':
+			groups = append(groups, len(out))
+			out = append(out, c)
+			i++
+			if i < len(pattern) && pattern[i] == '?' {
+				out = append(out, '?')
+				i++
+			}
+		case c == ')':
+			if len(groups) > 0 {
+				atomStart = groups[len(groups)-1]
+				groups = groups[:len(groups)-1]
+			}
+			out = append(out, c)
+			i++
+		case c == '*' || c == '+' || c == '?':
+			quantifier(i + 1)
+		case c == '{' && isBraceQuantifier(pattern[i:]):
+			quantifier(i + strings.IndexByte(pattern[i:], '}') + 1)
+		default:
+			_, size := utf8.DecodeRuneInString(pattern[i:])
+			atomStart = len(out)
+			out = append(out, pattern[i:i+size]...)
+			i += size
+		}
+	}
+	return string(out)
 }
 
 func unhex(c byte) int {
