@@ -111,6 +111,12 @@ func getPort(target string) (string, string, bool) {
 // states one, because a scheme alone is not a request to scan its default port.
 func normalizeTarget(target string) string {
 	if !strings.Contains(target, "://") {
+		// "[2001:db8::1]" without a port is a bracketed IPv6 host
+		if strings.HasPrefix(target, "[") && strings.HasSuffix(target, "]") {
+			if ip := net.ParseIP(target[1 : len(target)-1]); ip != nil {
+				return ip.String()
+			}
+		}
 		return target
 	}
 	u, err := url.Parse(target)

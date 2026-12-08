@@ -469,6 +469,28 @@ func GetInterfaceFromIP(ip net.IP) (*net.Interface, error) {
 	return nil, fmt.Errorf("no interface found for ip %s", address)
 }
 
+// localAddrFor returns the source address to dial from: the configured source
+// ip of the target's family, as an address of the protocol being dialed. A
+// source ip of the other family cannot reach the target, so none is used.
+func localAddrFor(lh *ListenHandler, host string, proto protocol.Protocol) net.Addr {
+	if lh == nil {
+		return nil
+	}
+	var src net.IP
+	if target := net.ParseIP(host); target != nil && target.To4() == nil {
+		src = lh.SourceIP6
+	} else {
+		src = lh.SourceIp4
+	}
+	if src == nil {
+		return nil
+	}
+	if proto == protocol.UDP {
+		return &net.UDPAddr{IP: src}
+	}
+	return &net.TCPAddr{IP: src}
+}
+
 // ConnectPort a single host and port
 func (s *Scanner) ConnectPort(host, payload string, p *port.Port, timeout time.Duration) (bool, error) {
 	hostport := net.JoinHostPort(host, fmt.Sprint(p.Port))
@@ -492,11 +514,7 @@ func (s *Scanner) ConnectPort(host, payload string, p *port.Port, timeout time.D
 		netDialer := net.Dialer{
 			Timeout: timeout,
 		}
-		if s.ListenHandler.SourceIp4 != nil {
-			netDialer.LocalAddr = &net.TCPAddr{IP: s.ListenHandler.SourceIp4}
-		} else if s.ListenHandler.SourceIP6 != nil {
-			netDialer.LocalAddr = &net.TCPAddr{IP: s.ListenHandler.SourceIP6}
-		}
+		netDialer.LocalAddr = localAddrFor(s.ListenHandler, host, p.Protocol)
 		conn, err = netDialer.Dial(p.Protocol.String(), hostport)
 	}
 	if err != nil {
