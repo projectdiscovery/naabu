@@ -585,6 +585,11 @@ func extractRegexLiteralPrefix(pattern string) (prefix []byte, anchored bool) {
 	if len(pattern) == 0 {
 		return nil, false
 	}
+	// A top-level alternation means no single literal is required at the
+	// start of every match, so no prefix can be used for rejection.
+	if hasTopLevelAlternation(pattern) {
+		return nil, false
+	}
 
 	i := 0
 	if pattern[0] == '^' {
@@ -593,10 +598,21 @@ func extractRegexLiteralPrefix(pattern string) (prefix []byte, anchored bool) {
 	}
 
 	var buf []byte
+	// atomLen is the number of bytes the most recent literal added to buf.
+	// A following *, ? or {n,m} quantifier makes that atom optional, so it
+	// must not be part of the required prefix.
+	atomLen := 0
 	for i < len(pattern) {
 		c := pattern[i]
 		switch c {
-		case '.', '*', '+', '?', '[', '(', '{', '|', '$', ')':
+		case '*', '?':
+			return buf[:len(buf)-atomLen], anchored
+		case '{':
+			if isBraceQuantifier(pattern[i:]) {
+				return buf[:len(buf)-atomLen], anchored
+			}
+			return buf, anchored
+		case '.', '+', '[', '(', '|', '$', ')':
 			return buf, anchored
 		case '\\':
 			if i+1 >= len(pattern) {
@@ -612,6 +628,7 @@ func extractRegexLiteralPrefix(pattern string) (prefix []byte, anchored bool) {
 					lo := unhex(pattern[i+3])
 					if hi >= 0 && lo >= 0 {
 						buf = append(buf, byte(hi<<4|lo))
+						atomLen = 1
 						i += 4
 						continue
 					}
@@ -619,26 +636,96 @@ func extractRegexLiteralPrefix(pattern string) (prefix []byte, anchored bool) {
 				return buf, anchored
 			case 'n':
 				buf = append(buf, '\n')
-				i += 2
 			case 'r':
 				buf = append(buf, '\r')
-				i += 2
 			case 't':
 				buf = append(buf, '\t')
-				i += 2
+			case 'a':
+				buf = append(buf, 7)
+			case 'e':
+				buf = append(buf, 27)
+			case 'f':
+				buf = append(buf, '\f')
+			case 'v':
+				buf = append(buf, '\v')
 			case '0':
 				buf = append(buf, 0)
-				i += 2
 			default:
+				if (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') {
+					// Unknown letter escape (\p, \G, \Q, ...): stop rather than guess.
+					return buf, anchored
+				}
 				buf = append(buf, next)
-				i += 2
 			}
+			atomLen = 1
+			i += 2
 		default:
 			buf = append(buf, c)
+			atomLen = 1
 			i++
 		}
 	}
 	return buf, anchored
+}
+
+// isBraceQuantifier reports whether s starts with a {n}, {n,} or {n,m}
+// quantifier.
+func isBraceQuantifier(s string) bool {
+	if len(s) < 3 || s[0] != '{' {
+		return false
+	}
+	j := 1
+	digits := 0
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+		digits++
+	}
+	if digits == 0 {
+		return false
+	}
+	if j < len(s) && s[j] == ',' {
+		j++
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+	}
+	return j < len(s) && s[j] == '}'
+}
+
+// hasTopLevelAlternation reports whether pattern contains a '|' outside any
+// group or character class.
+func hasTopLevelAlternation(pattern string) bool {
+	depth := 0
+	inClass := false
+	for i := 0; i < len(pattern); i++ {
+		c := pattern[i]
+		switch {
+		case c == '\\':
+			i++
+		case inClass:
+			if c == ']' {
+				inClass = false
+			}
+		case c == '[':
+			inClass = true
+			// A leading ']' (or '^]') is a literal member of the class.
+			if i+1 < len(pattern) && pattern[i+1] == '^' {
+				i++
+			}
+			if i+1 < len(pattern) && pattern[i+1] == ']' {
+				i++
+			}
+		case c == '(':
+			depth++
+		case c == ')':
+			if depth > 0 {
+				depth--
+			}
+		case c == '|' && depth == 0:
+			return true
+		}
+	}
+	return false
 }
 
 func unhex(c byte) int {
