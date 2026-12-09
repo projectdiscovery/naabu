@@ -153,29 +153,22 @@ func (r *Result) JSON(excludedFields []string) ([]byte, error) {
 	return json.Marshal(filteredMap)
 }
 
-var (
-	NumberOfCsvFieldsErr = errors.New("exported fields don't match csv tags")
-	headers              = []string{}
-)
+var NumberOfCsvFieldsErr = errors.New("exported fields don't match csv tags")
 
-func stringSliceContains(ss []string, s string) bool {
-	for _, v := range ss {
-		if v == s {
-			return true
-		}
-	}
-	return false
-}
-
+// CSVHeaders returns the csv column names for the given exclusions. The list
+// is computed per call: keeping it in package-level state made a column added
+// by an earlier call survive a later call that excluded it, silently ignoring
+// the exclusion (and racing concurrent writers).
 func (r *Result) CSVHeaders(excludedFields []string) ([]string, error) {
 	ty := reflect.TypeOf(*r)
+	headers := make([]string, 0, ty.NumField())
 	for i := 0; i < ty.NumField(); i++ {
 		field := ty.Field(i)
 		csvTag := field.Tag.Get("csv")
 		if csvTag == "" {
 			continue
 		}
-		if !stringSliceContains(headers, csvTag) && !isExcludedCSVField(excludedFields, field.Name, csvTag) {
+		if !isExcludedCSVField(excludedFields, field.Name, csvTag) {
 			headers = append(headers, csvTag)
 		}
 	}
@@ -196,11 +189,6 @@ func isExcludedCSVField(excludedFields []string, fieldName, csvTag string) bool 
 
 func (r *Result) CSVFields(excludedFields []string) ([]string, error) {
 	data := *r
-	if len(excludedFields) > 0 {
-		if filteredData, err := structs.FilterStruct(data, nil, excludedFields); err == nil {
-			data = filteredData
-		}
-	}
 
 	var fields []string
 	vl := reflect.ValueOf(data)
@@ -208,7 +196,9 @@ func (r *Result) CSVFields(excludedFields []string) ([]string, error) {
 	for i := 0; i < vl.NumField(); i++ {
 		field := vl.Field(i)
 		csvTag := ty.Field(i).Tag.Get("csv")
-		if csvTag != "" && stringSliceContains(headers, csvTag) {
+		// Selected by the same exclusion rule as CSVHeaders, so a row
+		// always has exactly the columns its header lists.
+		if csvTag != "" && !isExcludedCSVField(excludedFields, ty.Field(i).Name, csvTag) {
 			var fieldStr string
 			if ty.Field(i).Name == "CPEs" {
 				fieldStr = strings.Join(data.CPEs, ";")

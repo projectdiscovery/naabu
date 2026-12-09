@@ -419,11 +419,15 @@ func (r *Result) GetHostCountForPort(portNum int) int {
 	r.RLock()
 	defer r.RUnlock()
 
-	key := fmt.Sprintf("%d", portNum)
+	// The result map is keyed by "number/protocol" (see portIdentity), so a
+	// bare number cannot be used as a lookup key; match on the port number.
 	count := 0
 	for _, ports := range r.ipPorts {
-		if _, ok := ports[key]; ok {
-			count++
+		for _, p := range ports {
+			if p.Port == portNum {
+				count++
+				break
+			}
 		}
 	}
 	return count
