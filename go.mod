@@ -19,7 +19,7 @@ require (
 	github.com/projectdiscovery/gcache v0.0.0-20241015120333-12546c6e3f4c
 	github.com/projectdiscovery/goflags v0.2.4
 	github.com/projectdiscovery/gologger v1.1.78
-	github.com/projectdiscovery/gopacket v0.0.0-20261209213721-d3b9d19c54ac
+	github.com/projectdiscovery/gopacket v0.0.0-20261209222407-17ebf3cf6c6f
 	github.com/projectdiscovery/ipranger v0.0.76
 	github.com/projectdiscovery/mapcidr v1.1.97
 	github.com/projectdiscovery/networkpolicy v0.1.61
@@ -53,7 +53,7 @@ require (
 	github.com/dimchansky/utfbom v1.1.1 // indirect
 	github.com/djherbis/times v1.6.0 // indirect
 	github.com/docker/go-units v0.5.0 // indirect
-	github.com/ebitengine/purego v0.10.0 // indirect
+	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/fatih/color v1.15.0 // indirect
 	github.com/gaissmai/bart v0.30.0 // indirect
 	github.com/go-ole/go-ole v1.2.6 // indirect

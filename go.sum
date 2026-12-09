@@ -54,8 +54,8 @@ github.com/dlclark/regexp2 v1.12.0 h1:0j4c5qQmnC6XOWNjP3PIXURXN2gWx76rd3KvgdPkCz
 github.com/dlclark/regexp2 v1.12.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/docker/go-units v0.5.0 h1:69rxXcBk27SvSaaxTtLh/8llcHD8vYHT7WSdRZ/jvr4=
 github.com/docker/go-units v0.5.0/go.mod h1:fgPhTUdO+D/Jk86RDLlptpiXQzgHJF7gydDDbaIK4Dk=
-github.com/ebitengine/purego v0.10.0 h1:QIw4xfpWT6GWTzaW5XEKy3HXoqrJGx1ijYHzTF0/ISU=
-github.com/ebitengine/purego v0.10.0/go.mod h1:iIjxzd6CiRiOG0UyXP+V1+jWqUXVjPKLAI0mRfJZTmQ=
+github.com/ebitengine/purego v0.11.3 h1:OB+JLpdm7ioymhyA+6s5kbb/uOuYycAgL8NNTFc5MLg=
+github.com/ebitengine/purego v0.11.3/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 github.com/fatih/color v1.15.0 h1:kOqh6YHBtK8aywxGerMG2Eq3H6Qgoqeo13Bk2Mv/nBs=
 github.com/fatih/color v1.15.0/go.mod h1:0h5ZqXfHYED7Bhv2ZJamyIOUej9KtShiJESRwBDUSsw=
 github.com/fsnotify/fsnotify v1.4.7/go.mod h1:jwhsz4b93w/PPRr/qN1Yymfu8t87LnFCMoQvtojpjFo=
@@ -167,8 +167,8 @@ github.com/projectdiscovery/goflags v0.2.4 h1:IUQIdbjAa6zVHnhLrhC6NLhGKF0g+bSRPr
 github.com/projectdiscovery/goflags v0.2.4/go.mod h1:2S18AoVEC/hhXQvX6UPCj1fzM/pgI1rRuspH6PIsf+A=
 github.com/projectdiscovery/gologger v1.1.78 h1:cAd2YFb6D9ldj4IjNY66QeNi61HyOZoa6SaDXrDV7mE=
 github.com/projectdiscovery/gologger v1.1.78/go.mod h1:8HP9RTUOciVhkR3GdevFuzuk0teGrAYEPr31HxFS27U=
-github.com/projectdiscovery/gopacket v0.0.0-20261209213721-d3b9d19c54ac h1:MeXiND3Mm4Ti5mHoRQ9Av7J9KBJX/ZvqaoHE9dK6flU=
-github.com/projectdiscovery/gopacket v0.0.0-20261209213721-d3b9d19c54ac/go.mod h1:leCCGncmh4kmyG0K9r8uaSCaoiSUuGB3qDCCS/bfp7I=
+github.com/projectdiscovery/gopacket v0.0.0-20261209222407-17ebf3cf6c6f h1:LgrWF4YMDIwfu4fczTRcTcvIFc6ApbjXaDjM48fGNsE=
+github.com/projectdiscovery/gopacket v0.0.0-20261209222407-17ebf3cf6c6f/go.mod h1:W+egQirPkaUd714akEmnTJCg3FVyVexoD9KkoQlHuKc=
 github.com/projectdiscovery/hmap v0.0.108 h1:qTGSFOSUwZ93EznVWC+eCSKxSf9eRHqhvZrh27aA6Nc=
 github.com/projectdiscovery/hmap v0.0.108/go.mod h1:8OVHdcHTTZUqD+dFt5Ov32Ry4a0ontHQGDgbwFQcko0=
 github.com/projectdiscovery/ipranger v0.0.76 h1:1fCNJpQJom2HJoPTn/5WVl8oJKK3OBV+xUFzseJMv3A=
