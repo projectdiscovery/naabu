@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/Mzack9999/gopacket/pcap"
+	"github.com/projectdiscovery/gopacket/pcap"
 )
 
 // pcapDeviceForInterface returns the device name gopacket/pcap expects for iface.

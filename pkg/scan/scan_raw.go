@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Mzack9999/gopacket"
-	"github.com/Mzack9999/gopacket/layers"
-	"github.com/Mzack9999/gopacket/pcap"
+	"github.com/projectdiscovery/gopacket"
+	"github.com/projectdiscovery/gopacket/layers"
+	"github.com/projectdiscovery/gopacket/pcap"
 	"github.com/projectdiscovery/freeport"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/naabu/v2/pkg/port"

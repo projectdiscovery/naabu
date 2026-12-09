@@ -3,7 +3,7 @@ package scan
 import (
 	"testing"
 
-	"github.com/Mzack9999/gopacket/layers"
+	"github.com/projectdiscovery/gopacket/layers"
 	"github.com/stretchr/testify/require"
 )
 

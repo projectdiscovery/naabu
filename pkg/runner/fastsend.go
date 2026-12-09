@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net"
 
-	"github.com/Mzack9999/gopacket/rawsend"
+	"github.com/projectdiscovery/gopacket/rawsend"
 	"github.com/projectdiscovery/mapcidr"
 	"github.com/projectdiscovery/naabu/v2/pkg/scan"
 )
