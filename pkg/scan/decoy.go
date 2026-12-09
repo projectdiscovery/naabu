@@ -1,7 +1,7 @@
 package scan
 
 import (
-	"github.com/Mzack9999/gopacket/layers"
+	"github.com/projectdiscovery/gopacket/layers"
 )
 
 // isDecoySynAck reports whether a SYN-ACK looks like an on-path SYN-proxy /

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Mzack9999/gopacket/layers"
+	"github.com/projectdiscovery/gopacket/layers"
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
 	"github.com/stretchr/testify/require"
