@@ -332,7 +332,10 @@ type pqItem struct {
 type portQueue struct {
 	mu    sync.Mutex
 	items []*pqItem
-	index map[int]int // port number -> position in heap
+	// Keyed by port number AND protocol (portKey from ports.go): a scan can
+	// carry tcp/80 and udp/80 together, and a number-only key let the second
+	// entry overwrite the first, corrupting every boost and pop after it.
+	index map[portKey]int
 }
 
 // heap.Interface, called only while mu is held by the public methods.
@@ -347,13 +350,13 @@ func (pq *portQueue) Swap(i, j int) {
 	pq.items[i], pq.items[j] = pq.items[j], pq.items[i]
 	pq.items[i].heapIdx = i
 	pq.items[j].heapIdx = j
-	pq.index[pq.items[i].port.Port] = i
-	pq.index[pq.items[j].port.Port] = j
+	pq.index[portKey{number: pq.items[i].port.Port, protocol: pq.items[i].port.Protocol}] = i
+	pq.index[portKey{number: pq.items[j].port.Port, protocol: pq.items[j].port.Protocol}] = j
 }
 func (pq *portQueue) Push(x interface{}) {
 	item := x.(*pqItem)
 	item.heapIdx = len(pq.items)
-	pq.index[item.port.Port] = item.heapIdx
+	pq.index[portKey{number: item.port.Port, protocol: item.port.Protocol}] = item.heapIdx
 	pq.items = append(pq.items, item)
 }
 func (pq *portQueue) Pop() interface{} {
@@ -363,7 +366,7 @@ func (pq *portQueue) Pop() interface{} {
 	old[n-1] = nil
 	item.heapIdx = -1
 	pq.items = old[:n-1]
-	delete(pq.index, item.port.Port)
+	delete(pq.index, portKey{number: item.port.Port, protocol: item.port.Protocol})
 	return item
 }
 
@@ -372,7 +375,7 @@ func newPortQueue(ports []*port.Port, model *prediction.Model, knownOpen []int, 
 
 	pq := &portQueue{
 		items: make([]*pqItem, 0, len(ports)),
-		index: make(map[int]int, len(ports)),
+		index: make(map[portKey]int, len(ports)),
 	}
 
 	for _, p := range ports {
@@ -423,13 +426,17 @@ func (pq *portQueue) boostCorrelated(openPort int, model *prediction.Model, thre
 		if prob < threshold {
 			continue
 		}
-		idx, ok := pq.index[targetPort]
-		if !ok {
-			continue // already scanned / not in user's list
-		}
-		if prob > pq.items[idx].priority {
-			pq.items[idx].priority = prob
-			heap.Fix(pq, idx)
+		// The correlation model knows port numbers, not protocols; boost
+		// every protocol variant of the number present in the queue.
+		for _, proto := range []protocol.Protocol{protocol.TCP, protocol.UDP} {
+			idx, ok := pq.index[portKey{number: targetPort, protocol: proto}]
+			if !ok {
+				continue // already scanned / not in user's list
+			}
+			if prob > pq.items[idx].priority {
+				pq.items[idx].priority = prob
+				heap.Fix(pq, idx)
+			}
 		}
 	}
 }

@@ -154,7 +154,6 @@ func TestWriteCsvOutputHeaderMatchesRows(t *testing.T) {
 		},
 	}
 
-	resetCSVHeaders(t)
 	var buf bytes.Buffer
 	require.NoError(t, WriteCsvOutput("example.com", "93.184.216.34", ports, false, false, "", true, nil, &buf))
 
@@ -191,7 +190,6 @@ func TestWriteCsvOutputExcludedFields(t *testing.T) {
 		},
 	}
 
-	resetCSVHeaders(t)
 	var buf bytes.Buffer
 	require.NoError(t, WriteCsvOutput("example.com", "93.184.216.34", ports, false, false, "", true, []string{"devicetype", "MacAddress", "product"}, &buf))
 
@@ -204,14 +202,6 @@ func TestWriteCsvOutputExcludedFields(t *testing.T) {
 	require.NotContains(t, header, "mac_address")
 	require.NotContains(t, header, "product")
 	require.Contains(t, header, "name")
-}
-
-// resetCSVHeaders clears the package-level CSV header list for one test.
-func resetCSVHeaders(t *testing.T) {
-	t.Helper()
-	saved := headers
-	headers = []string{}
-	t.Cleanup(func() { headers = saved })
 }
 
 func TestWriteJSONOutputWithoutService(t *testing.T) {
