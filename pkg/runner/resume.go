@@ -52,7 +52,9 @@ func (resumeCfg *ResumeCfg) SaveResumeConfig() error {
 	}
 	resumeFolderPath := DefaultResumeFolderPath()
 	if !fileutil.FolderExists(resumeFolderPath) {
-		_ = fileutil.CreateFolder(DefaultResumeFolderPath())
+		if err := fileutil.CreateFolder(resumeFolderPath); err != nil {
+			return err
+		}
 	}
 
 	return os.WriteFile(DefaultResumeFilePath(), data, permissionutil.ConfigFilePermission)
@@ -60,15 +62,15 @@ func (resumeCfg *ResumeCfg) SaveResumeConfig() error {
 
 // ConfigureResume read the resume config file
 func (resumeCfg *ResumeCfg) ConfigureResume() error {
-	resumeCfg.RLock()
-	defer resumeCfg.RUnlock()
+	resumeCfg.Lock()
+	defer resumeCfg.Unlock()
 
 	gologger.Info().Msg("Resuming from save checkpoint")
 	file, err := os.ReadFile(DefaultResumeFilePath())
 	if err != nil {
 		return err
 	}
-	err = json.Unmarshal([]byte(file), &resumeCfg)
+	err = json.Unmarshal(file, resumeCfg)
 	if err != nil {
 		return err
 	}
