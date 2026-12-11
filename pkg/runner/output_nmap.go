@@ -188,7 +188,15 @@ func writeNmapXML(w io.Writer, hosts []nmapHostData, scanType string, start, end
 		// nmap marks assumed-up hosts rather than fabricating syn-ack.
 		hostReason := "user-set"
 		if len(h.ports) > 0 {
-			hostReason = "syn-ack"
+			// Like the per-port reason below, a host whose only open ports are
+			// UDP was confirmed by a udp-response, not a syn-ack.
+			hostReason = "udp-response"
+			for _, p := range h.ports {
+				if p.Protocol != protocol.UDP {
+					hostReason = "syn-ack"
+					break
+				}
+			}
 		} else if len(h.closed) > 0 {
 			hostReason = reasonReset
 		}
