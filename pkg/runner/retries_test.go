@@ -14,6 +14,7 @@ func TestNewRunnerNormalizesNonPositiveRetries(t *testing.T) {
 	for _, retries := range []int{0, -1, -7} {
 		runner, err := NewRunner(&Options{Retries: retries})
 		require.NoError(t, err)
+		t.Cleanup(func() { _ = runner.Close() })
 		require.Equal(t, DefaultRetriesSynScan, runner.options.Retries, "retries %d must be normalised to the default", retries)
 	}
 }
@@ -22,5 +23,6 @@ func TestNewRunnerNormalizesNonPositiveRetries(t *testing.T) {
 func TestNewRunnerKeepsPositiveRetries(t *testing.T) {
 	runner, err := NewRunner(&Options{Retries: 2})
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = runner.Close() })
 	require.Equal(t, 2, runner.options.Retries)
 }
