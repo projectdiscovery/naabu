@@ -101,6 +101,12 @@ func (m *Model) Train(hostPorts map[string][]int) {
 	for _, ports := range hostPorts {
 		seen := make(map[int]struct{}, len(ports))
 		for _, p := range ports {
+			// A host lists a number twice when it has it open over both tcp
+			// and udp. Count the host once per port, the same way the
+			// co-occurrence counts below are built from the deduplicated set.
+			if _, ok := seen[p]; ok {
+				continue
+			}
 			seen[p] = struct{}{}
 			portCount[p]++
 		}
