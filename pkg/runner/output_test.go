@@ -7,8 +7,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/gologger/levels"
+	"github.com/projectdiscovery/gologger/writer"
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
+	"github.com/projectdiscovery/naabu/v2/pkg/result"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,29 +48,104 @@ func TestWriteOutputWithMacIncludesVendor(t *testing.T) {
 	const mac = "00:00:0c:aa:bb:cc"
 	ports := []*port.Port{{Port: 443, Protocol: protocol.TCP}}
 
-	t.Run("JSON", func(t *testing.T) {
+	csvColumn := func(t *testing.T, raw string, name string) string {
+		t.Helper()
+		records, err := csv.NewReader(strings.NewReader(raw)).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, records, 2)
+		for i, header := range records[0] {
+			if header == name {
+				return records[1][i]
+			}
+		}
+		t.Fatalf("CSV output is missing the %q column", name)
+		return ""
+	}
+
+	t.Run("JSON with ports", func(t *testing.T) {
 		var buf bytes.Buffer
 		require.NoError(t, WriteJSONOutputWithMac(ip, ip, mac, ports, false, false, "", nil, &buf))
 
 		var row Result
 		require.NoError(t, json.Unmarshal(buf.Bytes(), &row))
+		assert.Equal(t, mac, row.MacAddress)
 		assert.Contains(t, row.MacVendor, "Cisco", "mac_vendor in JSON output")
+		assert.Equal(t, 443, row.Port)
 	})
 
-	t.Run("CSV", func(t *testing.T) {
+	t.Run("JSON without ports", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, WriteJSONOutputWithMac(ip, ip, mac, nil, false, false, "", nil, &buf))
+
+		var row Result
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &row))
+		assert.Equal(t, mac, row.MacAddress)
+		assert.Contains(t, row.MacVendor, "Cisco", "mac_vendor in JSON output without ports")
+		assert.Zero(t, row.Port)
+	})
+
+	t.Run("CSV with ports", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, WriteCsvOutputWithMac(ip, ip, mac, ports, false, false, "", true, nil, &buf))
+
+		assert.Equal(t, mac, csvColumn(t, buf.String(), "mac_address"))
+		assert.Contains(t, csvColumn(t, buf.String(), "mac_vendor"), "Cisco", "mac_vendor in CSV output with ports")
+		assert.Equal(t, "443", csvColumn(t, buf.String(), "port"))
+	})
+
+	t.Run("CSV without ports", func(t *testing.T) {
 		var buf bytes.Buffer
 		require.NoError(t, WriteCsvOutputWithMac(ip, ip, mac, nil, false, false, "", true, nil, &buf))
 
-		records, err := csv.NewReader(&buf).ReadAll()
-		require.NoError(t, err)
-		require.Len(t, records, 2)
-		for i, header := range records[0] {
-			if header == "mac_vendor" {
-				assert.Contains(t, records[1][i], "Cisco", "mac_vendor in CSV output")
-				return
+		assert.Equal(t, mac, csvColumn(t, buf.String(), "mac_address"))
+		assert.Contains(t, csvColumn(t, buf.String(), "mac_vendor"), "Cisco", "mac_vendor in CSV output without ports")
+	})
+
+	t.Run("empty and unknown MAC omit vendor", func(t *testing.T) {
+		for _, badMAC := range []string{"", "02:00:00:00:00:01"} {
+			var jsonBuf bytes.Buffer
+			require.NoError(t, WriteJSONOutputWithMac(ip, ip, badMAC, ports, false, false, "", nil, &jsonBuf))
+			var parsed map[string]interface{}
+			require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &parsed))
+			_, hasVendor := parsed["mac_vendor"]
+			assert.False(t, hasVendor, "mac_vendor should be omitted for %q", badMAC)
+
+			var csvBuf bytes.Buffer
+			require.NoError(t, WriteCsvOutputWithMac(ip, ip, badMAC, ports, false, false, "", true, nil, &csvBuf))
+			assert.Empty(t, csvColumn(t, csvBuf.String(), "mac_vendor"), "mac_vendor should be empty in CSV for %q", badMAC)
+		}
+	})
+
+	t.Run("onReceive JSON and CSV include vendor", func(t *testing.T) {
+		for _, asCSV := range []bool{false, true} {
+			runner := newConnectRunner(t)
+			runner.options.JSON = !asCSV
+			runner.options.CSV = asCSV
+
+			buf := &bytes.Buffer{}
+			gologger.DefaultLogger.SetWriter(captureWriter{buf: buf})
+			gologger.DefaultLogger.SetMaxLevel(levels.LevelSilent)
+			t.Cleanup(func() {
+				gologger.DefaultLogger.SetMaxLevel(levels.LevelInfo)
+				gologger.DefaultLogger.SetWriter(writer.NewCLI())
+			})
+
+			runner.onReceive(&result.HostResult{
+				IP:         ip,
+				MacAddress: mac,
+				Ports:      ports,
+			})
+
+			if asCSV {
+				assert.Equal(t, mac, csvColumn(t, buf.String(), "mac_address"))
+				assert.Contains(t, csvColumn(t, buf.String(), "mac_vendor"), "Cisco")
+			} else {
+				var row Result
+				require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(buf.String())), &row))
+				assert.Equal(t, mac, row.MacAddress)
+				assert.Contains(t, row.MacVendor, "Cisco")
 			}
 		}
-		t.Fatal("CSV output is missing the mac_vendor column")
 	})
 }
 
