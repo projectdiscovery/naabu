@@ -491,32 +491,30 @@ func localAddrFor(lh *ListenHandler, host string, proto protocol.Protocol) net.A
 	return &net.TCPAddr{IP: src}
 }
 
+// dialTarget opens a connection to the target port over the transport the
+// connect scan uses: the configured SOCKS5 proxy when one is set, otherwise a
+// dialer bound to the configured source ip. Every probe of a target - the scan
+// itself and the -verify re-check - has to go through it, otherwise a probe
+// silently takes a different egress path than the scan.
+func (s *Scanner) dialTarget(host string, p *port.Port, timeout time.Duration) (net.Conn, error) {
+	hostport := net.JoinHostPort(host, fmt.Sprint(p.Port))
+	if s.proxyDialer == nil {
+		dialer := net.Dialer{Timeout: timeout}
+		dialer.LocalAddr = localAddrFor(s.ListenHandler, host, p.Protocol)
+		return dialer.Dial(p.Protocol.String(), hostport)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limits.TimeoutWithProxy(timeout))
+	defer cancel()
+	proxyDialer, ok := s.proxyDialer.(proxy.ContextDialer)
+	if !ok {
+		return nil, errors.New("invalid proxy dialer")
+	}
+	return proxyDialer.DialContext(ctx, p.Protocol.String(), hostport)
+}
+
 // ConnectPort a single host and port
 func (s *Scanner) ConnectPort(host, payload string, p *port.Port, timeout time.Duration) (bool, error) {
-	hostport := net.JoinHostPort(host, fmt.Sprint(p.Port))
-	var (
-		err  error
-		conn net.Conn
-	)
-	if s.proxyDialer != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), limits.TimeoutWithProxy(timeout))
-		defer cancel()
-		proxyDialer, ok := s.proxyDialer.(proxy.ContextDialer)
-		if !ok {
-			return false, errors.New("invalid proxy dialer")
-		}
-		conn, err = proxyDialer.DialContext(ctx, p.Protocol.String(), hostport)
-		if err != nil {
-			s.countLocalFailure(err)
-			return false, err
-		}
-	} else {
-		netDialer := net.Dialer{
-			Timeout: timeout,
-		}
-		netDialer.LocalAddr = localAddrFor(s.ListenHandler, host, p.Protocol)
-		conn, err = netDialer.Dial(p.Protocol.String(), hostport)
-	}
+	conn, err := s.dialTarget(host, p, timeout)
 	if err != nil {
 		s.countLocalFailure(err)
 		return false, err
