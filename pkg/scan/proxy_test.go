@@ -65,7 +65,7 @@ func TestConnectPortThroughProxyURL(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer scanner.Close()
+			t.Cleanup(func() { _ = scanner.Close() })
 			if open, err := scanner.ConnectPort("127.0.0.1", "", p, time.Second); err != nil || !open {
 				t.Fatalf("connect scan through %s: open=%v err=%v", tc.name, open, err)
 			}
