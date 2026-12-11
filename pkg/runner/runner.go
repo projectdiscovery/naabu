@@ -144,7 +144,9 @@ func NewRunner(options *Options) (*Runner, error) {
 		options.IPVersion = []string{scan.IPv4, scan.IPv6}
 	}
 
-	if options.Retries == 0 {
+	// A non-positive -retries would leave the scan loop with zero passes, so no
+	// probe is sent and the run reports no ports at all; treat it as unset.
+	if options.Retries < 1 {
 		options.Retries = DefaultRetriesSynScan
 	}
 	if options.ResumeCfg == nil {
