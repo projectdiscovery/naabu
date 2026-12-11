@@ -300,3 +300,22 @@ func TestWriteNmapFormatsNoOpWhenUnset(t *testing.T) {
 	// XMLOutput and GrepOutput are empty: must not panic or create files.
 	require.NotPanics(t, func() { runner.writeNmapFormats(res) })
 }
+
+func TestWriteNmapXMLHostReasonForUDPOnlyHost(t *testing.T) {
+	hosts := []nmapHostData{
+		{ip: "10.0.0.2", ports: []*port.Port{{Port: 53, Protocol: protocol.UDP}}},
+		{ip: "10.0.0.3", ports: []*port.Port{
+			{Port: 53, Protocol: protocol.UDP},
+			{Port: 80, Protocol: protocol.TCP},
+		}},
+	}
+	var buf bytes.Buffer
+	start := time.Unix(1_700_000_000, 0)
+	require.NoError(t, writeNmapXML(&buf, hosts, SynScan, start, start.Add(time.Second)))
+
+	var run xmlRun
+	require.NoError(t, xml.Unmarshal(buf.Bytes(), &run))
+	require.Len(t, run.Hosts, 2)
+	require.Equal(t, "udp-response", run.Hosts[0].Status.Reason, "a host with only UDP open ports never sent a syn-ack")
+	require.Equal(t, "syn-ack", run.Hosts[1].Status.Reason)
+}
