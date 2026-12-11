@@ -45,23 +45,27 @@ func TestConnectPortThroughProxyURL(t *testing.T) {
 
 	p := &port.Port{Port: target.Addr().(*net.TCPAddr).Port, Protocol: protocol.TCP}
 	for _, tc := range []struct {
-		name  string
-		proxy string
+		name      string
+		proxy     string
+		proxyAuth string
 	}{
-		{name: "socks5 url", proxy: "socks5://" + proxyListener.Addr().String()},
-		{name: "socks5h url", proxy: "socks5h://" + proxyListener.Addr().String()},
-		{name: "bare host:port", proxy: proxyListener.Addr().String()},
+		{name: "socks5 url", proxy: "socks5://" + proxyListener.Addr().String(), proxyAuth: "user:pass"},
+		{name: "socks5h url", proxy: "socks5h://" + proxyListener.Addr().String(), proxyAuth: "user:pass"},
+		{name: "bare host:port", proxy: proxyListener.Addr().String(), proxyAuth: "user:pass"},
+		{name: "url embedded credentials", proxy: "socks5://user:pass@" + proxyListener.Addr().String()},
+		{name: "proxy-auth overrides url credentials", proxy: "socks5://wrong:wrong@" + proxyListener.Addr().String(), proxyAuth: "user:pass"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scanner, err := NewScanner(&Options{
 				Timeout:   time.Second,
 				Proxy:     tc.proxy,
-				ProxyAuth: "user:pass",
+				ProxyAuth: tc.proxyAuth,
 				ScanType:  TypeConnect,
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer scanner.Close()
 			if open, err := scanner.ConnectPort("127.0.0.1", "", p, time.Second); err != nil || !open {
 				t.Fatalf("connect scan through %s: open=%v err=%v", tc.name, open, err)
 			}
