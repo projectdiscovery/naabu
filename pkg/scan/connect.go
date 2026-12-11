@@ -2,8 +2,6 @@ package scan
 
 import (
 	"errors"
-	"fmt"
-	"net"
 	"syscall"
 
 	"github.com/projectdiscovery/gologger"
@@ -14,8 +12,7 @@ import (
 func (s *Scanner) ConnectVerify(host string, ports []*port.Port) []*port.Port {
 	var verifiedPorts []*port.Port
 	for _, p := range ports {
-		target := net.JoinHostPort(host, fmt.Sprint(p.Port))
-		conn, err := net.DialTimeout(p.Protocol.String(), target, s.timeout)
+		conn, err := s.dialTarget(host, p, s.timeout)
 		if err != nil {
 			s.countLocalFailure(err)
 			continue
