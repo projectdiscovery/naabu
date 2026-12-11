@@ -39,6 +39,37 @@ func TestWriteJSONOutput(t *testing.T) {
 	assert.Equal(t, 3, len(strings.Split(buf.String(), "\n")))
 }
 
+func TestWriteOutputWithMacIncludesVendor(t *testing.T) {
+	const ip = "192.168.0.1"
+	const mac = "00:00:0c:aa:bb:cc"
+	ports := []*port.Port{{Port: 443, Protocol: protocol.TCP}}
+
+	t.Run("JSON", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, WriteJSONOutputWithMac(ip, ip, mac, ports, false, false, "", nil, &buf))
+
+		var row Result
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &row))
+		assert.Contains(t, row.MacVendor, "Cisco", "mac_vendor in JSON output")
+	})
+
+	t.Run("CSV", func(t *testing.T) {
+		var buf bytes.Buffer
+		require.NoError(t, WriteCsvOutputWithMac(ip, ip, mac, nil, false, false, "", true, nil, &buf))
+
+		records, err := csv.NewReader(&buf).ReadAll()
+		require.NoError(t, err)
+		require.Len(t, records, 2)
+		for i, header := range records[0] {
+			if header == "mac_vendor" {
+				assert.Contains(t, records[1][i], "Cisco", "mac_vendor in CSV output")
+				return
+			}
+		}
+		t.Fatal("CSV output is missing the mac_vendor column")
+	})
+}
+
 func TestCopyServiceFieldsWithService(t *testing.T) {
 	svc := &port.Service{
 		Name:      "ssh",

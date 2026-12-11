@@ -254,6 +254,7 @@ func writeJSONOutputWithOS(host, ip, macAddress string, osfp *result.OSFingerpri
 		Host:       host,
 		IP:         ip,
 		MacAddress: macAddress,
+		MacVendor:  vendorFromMAC(macAddress),
 		TimeStamp:  time.Now().UTC(),
 	}
 	result.setOS(osfp)
@@ -304,6 +305,7 @@ func WriteCsvOutputWithMac(host, ip, macAddress string, ports []*port.Port, outp
 func writeCsvOutputWithOS(host, ip, macAddress string, osfp *result.OSFingerprint, ports []*port.Port, outputCDN bool, isCdn bool, cdnName string, header bool, excludedFields []string, writer io.Writer) error {
 	encoder := csv.NewWriter(writer)
 	data := &Result{IP: ip, MacAddress: macAddress, TimeStamp: time.Now().UTC(), Port: 0, Protocol: protocol.TCP.String(), TLS: false}
+	data.MacVendor = vendorFromMAC(macAddress)
 	data.setOS(osfp)
 	if host != ip {
 		data.Host = host
