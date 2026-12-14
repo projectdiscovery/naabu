@@ -370,6 +370,12 @@ func ParseOptions() *Options {
 		}
 	}
 
+	targets, err := positionalTargets(flagSet.CommandLine.Args())
+	if err != nil {
+		gologger.Fatal().Msgf("%s\n", err)
+	}
+	options.Host = append(options.Host, targets...)
+
 	if options.PdcpAuthCredFile != "" {
 		pdcpauth.PDCPCredFile = options.PdcpAuthCredFile
 		pdcpauth.PDCPDir = filepath.Dir(pdcpauth.PDCPCredFile)
@@ -461,12 +467,24 @@ func ParseOptions() *Options {
 
 	// Validate the options passed by the user and if any
 	// invalid options have been used, exit.
-	err := options.ValidateOptions()
+	err = options.ValidateOptions()
 	if err != nil {
 		gologger.Fatal().Msgf("Program exiting: %s\n", err)
 	}
 
 	return options
+}
+
+// positionalTargets returns the targets given as arguments. Flag parsing stops
+// at the first target, so a flag after it would silently become a target while
+// the flag itself is ignored.
+func positionalTargets(args []string) ([]string, error) {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			return nil, fmt.Errorf("flag %s given after a target: put flags before targets", arg)
+		}
+	}
+	return args, nil
 }
 
 // ShouldLoadResume resume file
