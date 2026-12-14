@@ -36,6 +36,17 @@ func TestParseExcludedIps(t *testing.T) {
 	}()
 }
 
+func TestParseExcludedIpsTargetForms(t *testing.T) {
+	r, err := NewRunner(&Options{})
+	require.Nil(t, err)
+
+	actual, err := r.parseExcludedIps(&Options{
+		ExcludeIps: "http://7.7.7.7/path, https://8.8.8.8:8443,9.9.9.9:80,[2001:db8::1],[2001:db8::2]:443",
+	})
+	require.Nil(t, err)
+	require.Equal(t, []string{"7.7.7.7", "8.8.8.8", "9.9.9.9", "2001:db8::1", "2001:db8::2"}, actual)
+}
+
 func TestIsExcluded(t *testing.T) {
 	r, err := NewRunner(&Options{})
 	require.NoError(t, err)
