@@ -174,6 +174,10 @@ func (r *Runner) AddTarget(target string) error {
 		if ip.To4() != nil {
 			target = ip.To4().String()
 		}
+		if !r.scanner.IPRanger.Np.ValidateAddress(target) {
+			gologger.Warning().Msgf("Skipping host %s as it was excluded\n", target)
+			return nil
+		}
 		if r.options.Stream {
 			r.streamChannel <- Target{Cidr: iputil.ToCidr(target).String()}
 		} else {
