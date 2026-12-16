@@ -374,7 +374,11 @@ func ParseOptions() *Options {
 	if err != nil {
 		gologger.Fatal().Msgf("%s\n", err)
 	}
-	options.Host = append(options.Host, targets...)
+	for _, target := range targets {
+		if err := options.Host.Set(target); err != nil {
+			gologger.Fatal().Msgf("%s\n", err)
+		}
+	}
 
 	if options.PdcpAuthCredFile != "" {
 		pdcpauth.PDCPCredFile = options.PdcpAuthCredFile

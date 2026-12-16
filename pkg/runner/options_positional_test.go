@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -13,4 +14,13 @@ func TestPositionalTargets(t *testing.T) {
 
 	_, err = positionalTargets([]string{"127.0.0.1", "-p", "80"})
 	require.ErrorContains(t, err, "-p")
+}
+
+func TestParseOptionsPositionalTargetsSplit(t *testing.T) {
+	origArgs := os.Args
+	defer func() { os.Args = origArgs }()
+
+	os.Args = []string{"naabu", "-duc", "-silent", "-host", "1.1.1.1", "-p", "80", "2.2.2.2,EXAMPLE.COM"}
+	options := ParseOptions()
+	require.Equal(t, []string{"1.1.1.1", "2.2.2.2", "example.com"}, []string(options.Host))
 }
