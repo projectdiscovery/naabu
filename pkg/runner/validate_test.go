@@ -299,3 +299,39 @@ func TestDiscoveryOnlyRejectsProxy(t *testing.T) {
 		require.Contains(t, err.Error(), "host discovery (-sn) can't be used with a proxy")
 	}
 }
+
+func TestValidateProxyOption(t *testing.T) {
+	valid := []string{
+		"127.0.0.1:1080",
+		"[::1]:1080",
+		"proxy.example.com:1080",
+		"socks5://127.0.0.1:1080",
+		"socks5h://127.0.0.1:1080",
+		"socks5://user:pass@127.0.0.1:1080",
+	}
+	for _, p := range valid {
+		t.Run("valid/"+p, func(t *testing.T) {
+			opts := Options{Host: []string{"127.0.0.1"}, Rate: 1000, DnsOrder: "l", ScanType: ConnectScan, Proxy: p}
+			require.NoError(t, opts.ValidateOptions())
+		})
+	}
+
+	invalid := []string{
+		"http://127.0.0.1:1080",
+		"https://127.0.0.1:1080",
+		"socks5://127.0.0.1:abc",
+		"socks5://127.0.0.1:0",
+		"socks5://127.0.0.1:99999",
+		"socks5://127.0.0.1",
+		"socks5://",
+		"127.0.0.1",
+		"127.0.0.1:notaportname",
+		":1080",
+	}
+	for _, p := range invalid {
+		t.Run("invalid/"+p, func(t *testing.T) {
+			opts := Options{Host: []string{"127.0.0.1"}, Rate: 1000, DnsOrder: "l", ScanType: ConnectScan, Proxy: p}
+			require.Error(t, opts.ValidateOptions(), "expected -proxy %q to be rejected", p)
+		})
+	}
+}

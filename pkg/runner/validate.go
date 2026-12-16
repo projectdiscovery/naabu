@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -163,6 +164,12 @@ func (options *Options) ValidateOptions() error {
 		return errors.New("host discovery (-sn) can't be used with a proxy")
 	}
 
+	if options.Proxy != "" {
+		if err := validateProxy(options.Proxy); err != nil {
+			return err
+		}
+	}
+
 	if options.PortThreshold < 0 || options.PortThreshold > 65535 {
 		return errors.New("port threshold must be between 0 and 65535")
 	}
@@ -298,4 +305,32 @@ func (options *Options) configureHostDiscovery(ports []*port.Port) {
 		options.TcpAckPingProbes = append(options.TcpAckPingProbes, "80")
 		options.TcpAckPingProbes = append(options.TcpAckPingProbes, "443")
 	}
+}
+
+// validateProxy checks that -proxy is a usable SOCKS5 proxy address: either a
+// bare host:port or a socks5:// / socks5h:// URL with a valid host and port.
+func validateProxy(value string) error {
+	hostport := value
+	if strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		if err != nil {
+			return fmt.Errorf("invalid proxy %q: %w", value, err)
+		}
+		scheme := strings.ToLower(u.Scheme)
+		if scheme != "socks5" && scheme != "socks5h" {
+			return fmt.Errorf("unsupported proxy scheme %q: only socks5 and socks5h are supported", u.Scheme)
+		}
+		hostport = u.Host
+	}
+
+	host, portStr, err := net.SplitHostPort(hostport)
+	if err != nil || host == "" || portStr == "" {
+		return fmt.Errorf("invalid proxy address %q: expected host:port", value)
+	}
+
+	p, err := net.LookupPort("tcp", portStr)
+	if err != nil || p < 1 || p > 65535 {
+		return fmt.Errorf("invalid proxy port %q in %q", portStr, value)
+	}
+	return nil
 }
