@@ -58,6 +58,14 @@ func TestNewSOCKS5ProxyDialerRejectsUnsupportedScheme(t *testing.T) {
 	require.Equal(t, int32(0), rec.called.Load())
 }
 
+func TestNewSOCKS5ProxyDialerDoesNotLeakCredentials(t *testing.T) {
+	rec := &recordingDialer{}
+	const secret = "p+assSecret123"
+	_, err := newSOCKS5ProxyDialer("socks5://user+name:"+secret+"@127.0.0.1", "", rec)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), secret)
+}
+
 // TestServiceVersionProxyServicePortNeverDialsDirect ensures that configuring
 // -proxy with a service-name port routes fingerprint probes through the proxy
 // dialer rather than dialing the target directly.

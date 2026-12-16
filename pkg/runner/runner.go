@@ -2194,10 +2194,10 @@ func newSOCKS5ProxyDialer(proxyValue, proxyAuth string, forward proxy.Dialer) (p
 			userInfo := addr[:at]
 			addr = addr[at+1:]
 			if user, pass, ok := strings.Cut(userInfo, ":"); ok {
-				if u, err := url.QueryUnescape(user); err == nil {
+				if u, err := url.PathUnescape(user); err == nil {
 					user = u
 				}
-				if p, err := url.QueryUnescape(pass); err == nil {
+				if p, err := url.PathUnescape(pass); err == nil {
 					pass = p
 				}
 				auth = &proxy.Auth{User: user, Password: pass}
@@ -2213,7 +2213,7 @@ func newSOCKS5ProxyDialer(proxyValue, proxyAuth string, forward proxy.Dialer) (p
 	}
 
 	if host, portStr, err := net.SplitHostPort(addr); err != nil || host == "" || portStr == "" {
-		return nil, fmt.Errorf("invalid proxy address %q", proxyValue)
+		return nil, fmt.Errorf("invalid proxy address: expected host:port")
 	}
 
 	return proxy.SOCKS5("tcp", addr, auth, forward)
