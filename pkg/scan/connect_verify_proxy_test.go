@@ -65,3 +65,20 @@ func TestConnectVerifyThroughProxy(t *testing.T) {
 	require.Equal(t, 1, proxied, "verification did not go through the proxy")
 	require.Equal(t, ports, verified, "a port reachable through the proxy was dropped by -verify")
 }
+
+func TestConnectVerifyUDPWithProxyKeepsPort(t *testing.T) {
+	target, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = target.Close() }()
+
+	// The socks5 dialer accepts only the tcp networks and rejects "udp" with
+	// network not implemented. UDP verification has to keep its direct probe
+	// so those ports are not dropped when a proxy is configured.
+	dialer, err := proxy.SOCKS5("tcp", "127.0.0.1:1", nil, proxy.Direct)
+	require.NoError(t, err)
+
+	s := &Scanner{timeout: time.Second, proxyDialer: dialer}
+	ports := []*port.Port{{Port: target.LocalAddr().(*net.UDPAddr).Port, Protocol: protocol.UDP}}
+	verified := s.ConnectVerify("127.0.0.1", ports)
+	require.Equal(t, ports, verified, "a UDP port was dropped by -verify when a proxy is set")
+}

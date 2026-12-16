@@ -1299,13 +1299,15 @@ func (r *Runner) ConnectVerification() {
 	verifiedResult := result.NewResult()
 
 	for hostResult := range r.scanner.ScanResults.GetIPsPorts() {
-		limiter.Take()
-
 		swg.Add()
 		go func(hostResult *result.HostResult) {
 			defer swg.Done()
 
-			results := r.scanner.ConnectVerify(hostResult.IP, hostResult.Ports)
+			var results []*port.Port
+			for _, p := range hostResult.Ports {
+				limiter.Take()
+				results = append(results, r.scanner.ConnectVerify(hostResult.IP, []*port.Port{p})...)
+			}
 			verifiedResult.SetPorts(hostResult.IP, results)
 			// PortThreshold marks a host Low after truncating its scan. Keep that
 			// state through verification so consumers can distinguish a complete

@@ -7,3 +7,7 @@ package scan
 func isPlatformExhaustion(error) bool {
 	return false
 }
+
+func isPlatformAddrNotAvailable(error) bool {
+	return false
+}
