@@ -1600,27 +1600,19 @@ func (r *Runner) initServiceDetection(parentCtx context.Context) {
 	opts = append(opts, fingerprint.WithRPCPrograms(loadRPCPrograms(probeFile)))
 
 	if r.options.Proxy != "" {
-		proxyURL := r.options.Proxy
-		if !strings.Contains(proxyURL, "://") {
-			proxyURL = "socks5://" + proxyURL
-		}
-		if r.options.ProxyAuth != "" {
-			if u, err := url.Parse(proxyURL); err == nil {
-				creds := strings.SplitN(r.options.ProxyAuth, ":", 2)
-				if len(creds) == 2 {
-					u.User = url.UserPassword(creds[0], creds[1])
-					proxyURL = u.String()
+		dialer, err := newSOCKS5ProxyDialer(r.options.Proxy, r.options.ProxyAuth, &net.Dialer{Timeout: r.options.ServiceVersionTimeout})
+		if err != nil {
+			gologger.Warning().Msgf("Could not create proxy dialer for service version detection: %s\n", err)
+			opts = append(opts, fingerprint.WithDialer(func(ctx context.Context, network, address string) (net.Conn, error) {
+				return nil, fmt.Errorf("proxy dialer unavailable: %w", err)
+			}))
+		} else {
+			opts = append(opts, fingerprint.WithDialer(func(ctx context.Context, network, address string) (net.Conn, error) {
+				if cd, ok := dialer.(proxy.ContextDialer); ok {
+					return cd.DialContext(ctx, network, address)
 				}
-			}
-		}
-		parsedURL, err := url.Parse(proxyURL)
-		if err == nil {
-			dialer, err := proxy.FromURL(parsedURL, proxy.Direct)
-			if err == nil {
-				opts = append(opts, fingerprint.WithDialer(func(ctx context.Context, network, address string) (net.Conn, error) {
-					return dialer.Dial(network, address)
-				}))
-			}
+				return dialer.Dial(network, address)
+			}))
 		}
 	}
 
@@ -2180,4 +2172,49 @@ func ipMatchesIpVersions(ip string, ipVersions ...string) bool {
 		}
 	}
 	return false
+}
+
+// newSOCKS5ProxyDialer builds a SOCKS5 dialer from -proxy and -proxy-auth
+// without relying on net/url.Parse for the host:port portion, so service-name
+// ports such as "127.0.0.1:socks" work consistently with the port scanner.
+func newSOCKS5ProxyDialer(proxyValue, proxyAuth string, forward proxy.Dialer) (proxy.Dialer, error) {
+	addr := strings.TrimSpace(proxyValue)
+	var auth *proxy.Auth
+
+	if idx := strings.Index(addr, "://"); idx >= 0 {
+		scheme := strings.ToLower(addr[:idx])
+		if scheme != "socks5" && scheme != "socks5h" {
+			return nil, fmt.Errorf("unsupported proxy scheme %q", scheme)
+		}
+		addr = addr[idx+3:]
+		if slash := strings.IndexByte(addr, '/'); slash >= 0 {
+			addr = addr[:slash]
+		}
+		if at := strings.LastIndexByte(addr, '@'); at >= 0 {
+			userInfo := addr[:at]
+			addr = addr[at+1:]
+			if user, pass, ok := strings.Cut(userInfo, ":"); ok {
+				if u, err := url.QueryUnescape(user); err == nil {
+					user = u
+				}
+				if p, err := url.QueryUnescape(pass); err == nil {
+					pass = p
+				}
+				auth = &proxy.Auth{User: user, Password: pass}
+			}
+		}
+	}
+
+	if proxyAuth != "" && strings.Contains(proxyAuth, ":") {
+		creds := strings.SplitN(proxyAuth, ":", 2)
+		if len(creds) == 2 {
+			auth = &proxy.Auth{User: creds[0], Password: creds[1]}
+		}
+	}
+
+	if host, portStr, err := net.SplitHostPort(addr); err != nil || host == "" || portStr == "" {
+		return nil, fmt.Errorf("invalid proxy address %q", proxyValue)
+	}
+
+	return proxy.SOCKS5("tcp", addr, auth, forward)
 }
