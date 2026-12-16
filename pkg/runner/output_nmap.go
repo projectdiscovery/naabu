@@ -171,6 +171,30 @@ func newXMLExtraPorts(state, reason string, count int) xmlExtraPorts {
 	return xmlExtraPorts{State: state, Count: count, Reasons: []xmlExtraReason{{Reason: reason, Count: count}}}
 }
 
+// scanInfoProtocol reports the protocol of the ports in the output. A scan
+// whose emitted ports are all UDP reports udp; everything else keeps tcp.
+func scanInfoProtocol(hosts []nmapHostData) string {
+	sawPort := false
+	for _, h := range hosts {
+		for _, p := range h.ports {
+			sawPort = true
+			if p.Protocol != protocol.UDP {
+				return "tcp"
+			}
+		}
+		for _, p := range h.closed {
+			sawPort = true
+			if p.Protocol != protocol.UDP {
+				return "tcp"
+			}
+		}
+	}
+	if sawPort {
+		return "udp"
+	}
+	return "tcp"
+}
+
 // writeNmapXML renders hosts as an nmap-compatible XML document.
 func writeNmapXML(w io.Writer, hosts []nmapHostData, scanType string, start, end time.Time) error {
 	run := xmlRun{
@@ -179,7 +203,7 @@ func writeNmapXML(w io.Writer, hosts []nmapHostData, scanType string, start, end
 		StartStr:         start.Format(nmapTimeLayout),
 		Version:          Version,
 		XMLOutputVersion: "1.05",
-		ScanInfo:         xmlScanInfo{Type: scanInfoType(scanType), Protocol: "tcp"},
+		ScanInfo:         xmlScanInfo{Type: scanInfoType(scanType), Protocol: scanInfoProtocol(hosts)},
 	}
 
 	for _, h := range hosts {

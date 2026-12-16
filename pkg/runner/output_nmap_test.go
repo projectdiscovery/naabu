@@ -319,3 +319,22 @@ func TestWriteNmapXMLHostReasonForUDPOnlyHost(t *testing.T) {
 	require.Equal(t, "udp-response", run.Hosts[0].Status.Reason, "a host with only UDP open ports never sent a syn-ack")
 	require.Equal(t, "syn-ack", run.Hosts[1].Status.Reason)
 }
+
+func TestWriteNmapXMLScanInfoProtocolForUDPOnlyScan(t *testing.T) {
+	hosts := []nmapHostData{
+		{ip: "10.0.0.2", ports: []*port.Port{{Port: 53, Protocol: protocol.UDP}}},
+	}
+	var buf bytes.Buffer
+	start := time.Unix(1_700_000_000, 0)
+	require.NoError(t, writeNmapXML(&buf, hosts, SynScan, start, start.Add(time.Second)))
+
+	var run xmlRun
+	require.NoError(t, xml.Unmarshal(buf.Bytes(), &run))
+	require.Equal(t, "udp", run.ScanInfo.Protocol, "a scan with only UDP ports must not report tcp scaninfo")
+
+	var tcpBuf bytes.Buffer
+	require.NoError(t, writeNmapXML(&tcpBuf, sampleHosts(), SynScan, start, start.Add(time.Second)))
+	var tcpRun xmlRun
+	require.NoError(t, xml.Unmarshal(tcpBuf.Bytes(), &tcpRun))
+	require.Equal(t, "tcp", tcpRun.ScanInfo.Protocol)
+}
