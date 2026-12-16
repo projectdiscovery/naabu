@@ -266,22 +266,32 @@ func TestServiceVersionValidation(t *testing.T) {
 	})
 }
 
-func TestDiscoveryProbesNeedHostDiscovery(t *testing.T) {
-	const msg = "discovery probes were provided but host discovery is disabled"
-	base := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l", IcmpEchoRequestProbe: true}
-	assert.EqualError(t, base.ValidateOptions(), msg)
-
+func TestDiscoveryProbesEnableHostDiscovery(t *testing.T) {
 	origPriv := privileges.IsPrivileged
 	t.Cleanup(func() { privileges.IsPrivileged = origPriv })
 	privileges.IsPrivileged = true
 
-	only := base
-	only.OnlyHostDiscovery = true
-	require.NoError(t, only.ValidateOptions(), "-sn enables host discovery, so -sn -pe must pass")
+	probes := []Options{
+		{IcmpEchoRequestProbe: true},
+		{IcmpTimestampRequestProbe: true},
+		{IcmpAddressMaskRequestProbe: true},
+		{ArpPing: true},
+		{IPv6NeighborDiscoveryPing: true},
+		{TcpSynPingProbes: []string{"80"}},
+		{TcpAckPingProbes: []string{"443"}},
+	}
+	for _, o := range probes {
+		o.Host, o.Rate, o.DnsOrder = []string{"192.168.1.1"}, 1000, "l"
+		require.NoError(t, o.ValidateOptions())
+		assert.True(t, o.WithHostDiscovery, "a probe flag must turn on host discovery")
+	}
 
-	with := base
-	with.WithHostDiscovery = true
-	require.NoError(t, with.ValidateOptions())
+	only := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l", IcmpEchoRequestProbe: true, OnlyHostDiscovery: true}
+	require.NoError(t, only.ValidateOptions(), "-sn -pe must pass")
+
+	none := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l"}
+	require.NoError(t, none.ValidateOptions())
+	assert.False(t, none.WithHostDiscovery, "host discovery stays off without probes")
 }
 
 func TestDiscoveryOnlyRejectsProxy(t *testing.T) {
