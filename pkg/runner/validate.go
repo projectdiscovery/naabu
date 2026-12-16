@@ -307,6 +307,36 @@ func (options *Options) configureHostDiscovery(ports []*port.Port) {
 	}
 }
 
+// isValidProxyHost checks host syntax (IPv4, IPv6 with optional zone, or RFC-style
+// hostname) without performing DNS resolution.
+func isValidProxyHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if ipHost, _, ok := strings.Cut(host, "%"); ok {
+		return net.ParseIP(ipHost) != nil
+	}
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	trimmed := strings.TrimSuffix(host, ".")
+	if trimmed == "" || len(trimmed) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(trimmed, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // validateProxy checks that -proxy is a usable SOCKS5 proxy address: either a
 // bare host:port or a socks5:// / socks5h:// URL with a valid host and port.
 func validateProxy(value string) error {
@@ -314,7 +344,7 @@ func validateProxy(value string) error {
 	if strings.Contains(value, "://") {
 		u, err := url.Parse(value)
 		if err != nil {
-			return fmt.Errorf("invalid proxy %q: %w", value, err)
+			return fmt.Errorf("invalid proxy URL")
 		}
 		scheme := strings.ToLower(u.Scheme)
 		if scheme != "socks5" && scheme != "socks5h" {
@@ -324,13 +354,13 @@ func validateProxy(value string) error {
 	}
 
 	host, portStr, err := net.SplitHostPort(hostport)
-	if err != nil || host == "" || portStr == "" {
-		return fmt.Errorf("invalid proxy address %q: expected host:port", value)
+	if err != nil || !isValidProxyHost(host) || portStr == "" {
+		return fmt.Errorf("invalid proxy address: expected host:port")
 	}
 
 	p, err := net.LookupPort("tcp", portStr)
 	if err != nil || p < 1 || p > 65535 {
-		return fmt.Errorf("invalid proxy port %q in %q", portStr, value)
+		return fmt.Errorf("invalid proxy port: expected port between 1 and 65535")
 	}
 	return nil
 }

@@ -326,6 +326,7 @@ func TestValidateProxyOption(t *testing.T) {
 		"socks5://",
 		"127.0.0.1",
 		"127.0.0.1:notaportname",
+		"127.0.0.1/path:1080",
 		":1080",
 	}
 	for _, p := range invalid {
@@ -334,4 +335,19 @@ func TestValidateProxyOption(t *testing.T) {
 			require.Error(t, opts.ValidateOptions(), "expected -proxy %q to be rejected", p)
 		})
 	}
+
+	t.Run("does not leak credentials in error messages", func(t *testing.T) {
+		const secret = "s3cr3tProxyPass"
+		for _, p := range []string{
+			"socks5://alice:" + secret + "@127.0.0.1:0",
+			"socks5://alice:" + secret + "@127.0.0.1",
+			"alice:" + secret + "@127.0.0.1",
+			"socks5://alice:" + secret + "@127.0.0.1:1080\n",
+		} {
+			opts := Options{Host: []string{"127.0.0.1"}, Rate: 1000, DnsOrder: "l", ScanType: ConnectScan, Proxy: p}
+			err := opts.ValidateOptions()
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), secret)
+		}
+	})
 }
