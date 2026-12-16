@@ -33,6 +33,8 @@ func TestNewSOCKS5ProxyDialerServiceNamePort(t *testing.T) {
 	}{
 		{name: "bare service port", proxyVal: "127.0.0.1:socks", wantAddr: "127.0.0.1:socks"},
 		{name: "socks5 url service port", proxyVal: "socks5://127.0.0.1:socks", wantAddr: "127.0.0.1:socks"},
+		{name: "socks5 url with query and fragment", proxyVal: "socks5://127.0.0.1:1080?foo=bar#frag", wantAddr: "127.0.0.1:1080"},
+		{name: "socks5 url ipv6 zone", proxyVal: "socks5://[fe80::1%25eth0]:1080", wantAddr: "[fe80::1%eth0]:1080"},
 		{name: "socks5h url numeric port", proxyVal: "socks5h://user:pass@127.0.0.1:1080", wantAddr: "127.0.0.1:1080"},
 		{name: "bare numeric with auth", proxyVal: "127.0.0.1:1080", proxyAuth: "u:p", wantAddr: "127.0.0.1:1080"},
 	} {

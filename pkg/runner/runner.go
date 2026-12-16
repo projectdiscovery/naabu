@@ -2181,14 +2181,16 @@ func newSOCKS5ProxyDialer(proxyValue, proxyAuth string, forward proxy.Dialer) (p
 	addr := strings.TrimSpace(proxyValue)
 	var auth *proxy.Auth
 
+	hasScheme := false
 	if idx := strings.Index(addr, "://"); idx >= 0 {
+		hasScheme = true
 		scheme := strings.ToLower(addr[:idx])
 		if scheme != "socks5" && scheme != "socks5h" {
 			return nil, fmt.Errorf("unsupported proxy scheme %q", scheme)
 		}
 		addr = addr[idx+3:]
-		if slash := strings.IndexByte(addr, '/'); slash >= 0 {
-			addr = addr[:slash]
+		if sep := strings.IndexAny(addr, "/?#"); sep >= 0 {
+			addr = addr[:sep]
 		}
 		if at := strings.LastIndexByte(addr, '@'); at >= 0 {
 			userInfo := addr[:at]
@@ -2212,8 +2214,15 @@ func newSOCKS5ProxyDialer(proxyValue, proxyAuth string, forward proxy.Dialer) (p
 		}
 	}
 
-	if host, portStr, err := net.SplitHostPort(addr); err != nil || host == "" || portStr == "" {
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil || host == "" || portStr == "" {
 		return nil, fmt.Errorf("invalid proxy address: expected host:port")
+	}
+	if hasScheme && strings.Contains(host, "%") {
+		if unescapedHost, unescapeErr := url.PathUnescape(host); unescapeErr == nil {
+			host = unescapedHost
+			addr = net.JoinHostPort(host, portStr)
+		}
 	}
 
 	return proxy.SOCKS5("tcp", addr, auth, forward)
