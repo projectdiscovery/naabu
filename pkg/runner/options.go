@@ -408,8 +408,7 @@ func ParseOptions() *Options {
 		options.DisableStdout = true
 	}
 
-	// Check if stdin pipe was given
-	options.Stdin = !options.DisableStdin && fileutil.HasStdin()
+	options.Stdin = options.readsStdin(flag.NArg(), fileutil.HasStdin())
 
 	options.ResumeCfg = NewResumeCfg()
 	if options.ShouldLoadResume() {
@@ -528,6 +527,13 @@ func (options *Options) hasUDPPorts() bool {
 		}
 	}
 	return false
+}
+
+// readsStdin reports whether targets are read from stdin. As in httpx, stdin
+// is read only when no other input is given: an idle stdin pipe (cron, CI, a
+// parent process) would otherwise hold the scan for -irt and then abort it.
+func (options *Options) readsStdin(args int, hasStdin bool) bool {
+	return !options.DisableStdin && len(options.Host) == 0 && options.HostsFile == "" && args == 0 && hasStdin
 }
 
 func (options *Options) ShouldScanIPv4() bool {
