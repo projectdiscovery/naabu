@@ -50,8 +50,7 @@ func (r *Runner) Load() error {
 	return nil
 }
 
-// targetSources joins every target source in order: -host, -list, stdin, then
-// positional arguments.
+// targetSources joins every target source in order: -host, -list, then stdin.
 func (r *Runner) targetSources() (io.Reader, func(), error) {
 	var readers []io.Reader
 	closeInput := func() {}
