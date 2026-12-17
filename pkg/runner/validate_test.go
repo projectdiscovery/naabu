@@ -305,6 +305,8 @@ func TestValidateProxyOption(t *testing.T) {
 		"127.0.0.1:1080",
 		"[::1]:1080",
 		"proxy.example.com:1080",
+		"tor_proxy:9050",
+		"socks5://tor_proxy:9050",
 		"socks5://127.0.0.1:1080",
 		"socks5h://127.0.0.1:1080",
 		"socks5://user:pass@127.0.0.1:1080",
