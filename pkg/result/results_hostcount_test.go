@@ -1,6 +1,7 @@
 package result
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -47,5 +48,21 @@ func TestGetHostPortsMapCollapsesProtocols(t *testing.T) {
 	slices.Sort(ports)
 	if !slices.Equal(ports, []int{53, 80}) {
 		t.Fatalf("GetHostPortsMap()[5.6.7.8] = %v, want [53 80]", ports)
+	}
+}
+
+// Hosts with fewer than two stored ports are skipped by GetHostPortsMap.
+// Skip them before building the per-host deduplication map and slice.
+func TestGetHostPortsMapSkipsSinglePortHostsBeforeAllocating(t *testing.T) {
+	res := NewResult()
+	for i := 0; i < 100; i++ {
+		res.AddPort(fmt.Sprintf("10.0.0.%d", i+1), &port.Port{Port: 80, Protocol: protocol.TCP})
+	}
+
+	allocs := testing.AllocsPerRun(10, func() {
+		_ = res.GetHostPortsMap()
+	})
+	if allocs > 25 {
+		t.Fatalf("GetHostPortsMap allocated %v times for 100 single-port hosts", allocs)
 	}
 }

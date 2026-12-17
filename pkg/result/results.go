@@ -442,6 +442,9 @@ func (r *Result) GetHostPortsMap() map[string][]int {
 
 	out := make(map[string][]int, len(r.ipPorts))
 	for ip, ports := range r.ipPorts {
+		if len(ports) < 2 {
+			continue
+		}
 		// ipPorts is keyed by number and protocol (see portIdentity), so a
 		// port open over both tcp and udp is two entries for one number.
 		// Collect distinct numbers so such a host is not taken for a
