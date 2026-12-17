@@ -370,6 +370,27 @@ func ParseOptions() *Options {
 		}
 	}
 
+	targets, err := positionalTargets(flagSet.CommandLine.Args())
+	if err != nil {
+		gologger.Fatal().Msgf("%s\n", err)
+	}
+	if len(targets) > 0 {
+		hostFlagSet := false
+		flagSet.CommandLine.Visit(func(f *flag.Flag) {
+			if f.Name == "host" {
+				hostFlagSet = true
+			}
+		})
+		if !hostFlagSet {
+			options.Host = nil
+		}
+	}
+	for _, target := range targets {
+		if err := options.Host.Set(target); err != nil {
+			gologger.Fatal().Msgf("%s\n", err)
+		}
+	}
+
 	if options.PdcpAuthCredFile != "" {
 		pdcpauth.PDCPCredFile = options.PdcpAuthCredFile
 		pdcpauth.PDCPDir = filepath.Dir(pdcpauth.PDCPCredFile)
@@ -398,8 +419,7 @@ func ParseOptions() *Options {
 		options.DisableStdout = true
 	}
 
-	// Check if stdin pipe was given
-	options.Stdin = !options.DisableStdin && fileutil.HasStdin()
+	options.Stdin = options.readsStdin(fileutil.HasStdin())
 
 	options.ResumeCfg = NewResumeCfg()
 	if options.ShouldLoadResume() {
@@ -461,12 +481,24 @@ func ParseOptions() *Options {
 
 	// Validate the options passed by the user and if any
 	// invalid options have been used, exit.
-	err := options.ValidateOptions()
+	err = options.ValidateOptions()
 	if err != nil {
 		gologger.Fatal().Msgf("Program exiting: %s\n", err)
 	}
 
 	return options
+}
+
+// positionalTargets returns the targets given as arguments. Flag parsing stops
+// at the first target, so a flag after it would silently become a target while
+// the flag itself is ignored.
+func positionalTargets(args []string) ([]string, error) {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			return nil, fmt.Errorf("flag %s given after a target: put flags before targets", arg)
+		}
+	}
+	return args, nil
 }
 
 // ShouldLoadResume resume file
@@ -506,6 +538,13 @@ func (options *Options) hasUDPPorts() bool {
 		}
 	}
 	return false
+}
+
+// readsStdin reports whether targets are read from stdin. As in httpx, stdin
+// is read only when no other input is given: an idle stdin pipe (cron, CI, a
+// parent process) would otherwise hold the scan for -irt and then abort it.
+func (options *Options) readsStdin(hasStdin bool) bool {
+	return !options.DisableStdin && len(options.Host) == 0 && options.HostsFile == "" && hasStdin
 }
 
 func (options *Options) ShouldScanIPv4() bool {

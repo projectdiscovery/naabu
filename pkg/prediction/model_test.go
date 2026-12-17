@@ -204,3 +204,26 @@ func TestMerge(t *testing.T) {
 		t.Error("merge should include 22->80 from m2")
 	}
 }
+
+func TestTrainCountsRepeatedPortOncePerHost(t *testing.T) {
+	m := NewModel()
+	// 1.1.1.1 has 53 open over both tcp and udp, so the result store lists
+	// the number twice. Every host with 53 also has 80: P(80|53) must be 1.
+	m.Train(map[string][]int{
+		"1.1.1.1": {53, 53, 80},
+		"2.2.2.2": {53, 80},
+	})
+
+	var found bool
+	for _, p := range m.Predict([]int{53}, 0.0) {
+		if p.Port == 80 {
+			found = true
+			if p.Confidence != 1.0 {
+				t.Errorf("P(80|53) should be 1.0, got %.4f", p.Confidence)
+			}
+		}
+	}
+	if !found {
+		t.Error("expected port 80 in trained predictions")
+	}
+}

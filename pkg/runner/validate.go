@@ -2,7 +2,6 @@ package runner
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"net"
 	"strings"
@@ -34,7 +33,7 @@ func (options *Options) ValidateOptions() error {
 	// Check if Host, list of domains, or stdin info was provided.
 	// If none was provided, then return. -dashboard-upload only uploads
 	// an existing results file, so it needs no input.
-	if options.AssetFileUpload == "" && options.Host == nil && options.HostsFile == "" && !options.Stdin && len(flag.Args()) == 0 {
+	if options.AssetFileUpload == "" && options.Host == nil && options.HostsFile == "" && !options.Stdin {
 		return errNoInputList
 	}
 
