@@ -2,6 +2,7 @@ package runner
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -23,4 +24,16 @@ func TestParseOptionsPositionalTargetsSplit(t *testing.T) {
 	os.Args = []string{"naabu", "-duc", "-silent", "-host", "1.1.1.1", "-p", "80", "2.2.2.2,EXAMPLE.COM"}
 	options := ParseOptions()
 	require.Equal(t, []string{"1.1.1.1", "2.2.2.2", "example.com"}, []string(options.Host))
+}
+
+func TestParseOptionsPositionalTargetsOverrideConfigHost(t *testing.T) {
+	origArgs := os.Args
+	defer func() { os.Args = origArgs }()
+
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(cfg, []byte("host: 1.1.1.1\n"), 0o600))
+
+	os.Args = []string{"naabu", "-config", cfg, "-duc", "-silent", "-p", "80", "2.2.2.2"}
+	options := ParseOptions()
+	require.Equal(t, []string{"2.2.2.2"}, []string(options.Host))
 }

@@ -374,6 +374,17 @@ func ParseOptions() *Options {
 	if err != nil {
 		gologger.Fatal().Msgf("%s\n", err)
 	}
+	if len(targets) > 0 {
+		hostFlagSet := false
+		flagSet.CommandLine.Visit(func(f *flag.Flag) {
+			if f.Name == "host" {
+				hostFlagSet = true
+			}
+		})
+		if !hostFlagSet {
+			options.Host = nil
+		}
+	}
 	for _, target := range targets {
 		if err := options.Host.Set(target); err != nil {
 			gologger.Fatal().Msgf("%s\n", err)
