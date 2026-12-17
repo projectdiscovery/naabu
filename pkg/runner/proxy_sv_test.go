@@ -32,7 +32,6 @@ func TestNewSOCKS5ProxyDialerServiceNamePort(t *testing.T) {
 		wantAddr  string
 	}{
 		{name: "bare service port", proxyVal: "127.0.0.1:socks", wantAddr: "127.0.0.1:socks"},
-		{name: "socks5 url service port", proxyVal: "socks5://127.0.0.1:socks", wantAddr: "127.0.0.1:socks"},
 		{name: "socks5 url with query and fragment", proxyVal: "socks5://127.0.0.1:1080?foo=bar#frag", wantAddr: "127.0.0.1:1080"},
 		{name: "socks5 url ipv6 zone", proxyVal: "socks5://[fe80::1%25eth0]:1080", wantAddr: "[fe80::1%eth0]:1080"},
 		{name: "socks5h url numeric port", proxyVal: "socks5h://user:pass@127.0.0.1:1080", wantAddr: "127.0.0.1:1080"},
@@ -52,12 +51,18 @@ func TestNewSOCKS5ProxyDialerServiceNamePort(t *testing.T) {
 }
 
 // TestNewSOCKS5ProxyDialerRejectsUnsupportedScheme verifies non-SOCKS5 schemes
-// fail closed rather than silently producing a direct dialer.
+// and URL-form service-name ports fail closed rather than silently producing a
+// direct dialer.
 func TestNewSOCKS5ProxyDialerRejectsUnsupportedScheme(t *testing.T) {
-	rec := &recordingDialer{}
-	_, err := newSOCKS5ProxyDialer("http://127.0.0.1:8080", "", rec)
-	require.Error(t, err)
-	require.Equal(t, int32(0), rec.called.Load())
+	for _, proxyVal := range []string{
+		"http://127.0.0.1:8080",
+		"socks5://127.0.0.1:socks",
+	} {
+		rec := &recordingDialer{}
+		_, err := newSOCKS5ProxyDialer(proxyVal, "", rec)
+		require.Error(t, err, "expected error for %q", proxyVal)
+		require.Equal(t, int32(0), rec.called.Load())
+	}
 }
 
 func TestNewSOCKS5ProxyDialerDoesNotLeakCredentials(t *testing.T) {

@@ -2175,55 +2175,17 @@ func ipMatchesIpVersions(ip string, ipVersions ...string) bool {
 }
 
 // newSOCKS5ProxyDialer builds a SOCKS5 dialer from -proxy and -proxy-auth
-// without relying on net/url.Parse for the host:port portion, so service-name
-// ports such as "127.0.0.1:socks" work consistently with the port scanner.
+// using scan.ProxyAddress so -sV accepts the same proxy address and credential
+// forms as the port scanner (including bare service-name ports such as
+// "127.0.0.1:socks").
 func newSOCKS5ProxyDialer(proxyValue, proxyAuth string, forward proxy.Dialer) (proxy.Dialer, error) {
-	addr := strings.TrimSpace(proxyValue)
-	var auth *proxy.Auth
-
-	hasScheme := false
-	if idx := strings.Index(addr, "://"); idx >= 0 {
-		hasScheme = true
-		scheme := strings.ToLower(addr[:idx])
-		if scheme != "socks5" && scheme != "socks5h" {
-			return nil, fmt.Errorf("unsupported proxy scheme %q", scheme)
-		}
-		addr = addr[idx+3:]
-		if sep := strings.IndexAny(addr, "/?#"); sep >= 0 {
-			addr = addr[:sep]
-		}
-		if at := strings.LastIndexByte(addr, '@'); at >= 0 {
-			userInfo := addr[:at]
-			addr = addr[at+1:]
-			if user, pass, ok := strings.Cut(userInfo, ":"); ok {
-				if u, err := url.PathUnescape(user); err == nil {
-					user = u
-				}
-				if p, err := url.PathUnescape(pass); err == nil {
-					pass = p
-				}
-				auth = &proxy.Auth{User: user, Password: pass}
-			}
-		}
-	}
-
-	if proxyAuth != "" && strings.Contains(proxyAuth, ":") {
-		creds := strings.SplitN(proxyAuth, ":", 2)
-		if len(creds) == 2 {
-			auth = &proxy.Auth{User: creds[0], Password: creds[1]}
-		}
-	}
-
+	addr, auth := scan.ProxyAddress(strings.TrimSpace(proxyValue))
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil || host == "" || portStr == "" {
-		return nil, fmt.Errorf("invalid proxy address: expected host:port")
+		return nil, errors.New("invalid proxy address: expected host:port")
 	}
-	if hasScheme && strings.Contains(host, "%") {
-		if unescapedHost, unescapeErr := url.PathUnescape(host); unescapeErr == nil {
-			host = unescapedHost
-			addr = net.JoinHostPort(host, portStr)
-		}
+	if user, pass, ok := strings.Cut(proxyAuth, ":"); ok {
+		auth = &proxy.Auth{User: user, Password: pass}
 	}
-
 	return proxy.SOCKS5("tcp", addr, auth, forward)
 }
