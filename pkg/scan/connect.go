@@ -8,14 +8,25 @@ import (
 
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
+	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
 )
 
 // ConnectVerify is used to verify if ports are accurate using a connect request
 func (s *Scanner) ConnectVerify(host string, ports []*port.Port) []*port.Port {
 	var verifiedPorts []*port.Port
 	for _, p := range ports {
-		target := net.JoinHostPort(host, fmt.Sprint(p.Port))
-		conn, err := net.DialTimeout(p.Protocol.String(), target, s.timeout)
+		var (
+			conn net.Conn
+			err  error
+		)
+		if p.Protocol == protocol.UDP && s.proxyDialer != nil {
+			// The socks5 dialer accepts only the tcp networks, so keep the
+			// direct UDP probe the verification always used.
+			target := net.JoinHostPort(host, fmt.Sprint(p.Port))
+			conn, err = net.DialTimeout(p.Protocol.String(), target, s.timeout)
+		} else {
+			conn, err = s.dialTarget(host, p, s.timeout, true)
+		}
 		if err != nil {
 			s.countLocalFailure(err)
 			continue
@@ -44,4 +55,8 @@ func (s *Scanner) countLocalFailure(err error) {
 	if isLocalExhaustion(err) {
 		s.LocalDialFailures.Add(1)
 	}
+}
+
+func isAddrNotAvailable(err error) bool {
+	return errors.Is(err, syscall.EADDRNOTAVAIL) || isPlatformAddrNotAvailable(err)
 }
