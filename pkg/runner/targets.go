@@ -2,7 +2,6 @@ package runner
 
 import (
 	"bufio"
-	"flag"
 	"io"
 	"net"
 	"os"
@@ -51,8 +50,7 @@ func (r *Runner) Load() error {
 	return nil
 }
 
-// targetSources joins every target source in order: -host, -list, stdin, then
-// positional arguments.
+// targetSources joins every target source in order: -host, -list, then stdin.
 func (r *Runner) targetSources() (io.Reader, func(), error) {
 	var readers []io.Reader
 	closeInput := func() {}
@@ -73,9 +71,6 @@ func (r *Runner) targetSources() (io.Reader, func(), error) {
 	}
 	if r.options.Stdin {
 		readers = append(readers, readerutil.TimeoutReader{Reader: os.Stdin, Timeout: r.options.InputReadTimeout})
-	}
-	if args := flag.Args(); len(args) > 0 {
-		readers = append(readers, strings.NewReader(strings.Join(args, "\n")+"\n"))
 	}
 	return io.MultiReader(readers...), closeInput, nil
 }
