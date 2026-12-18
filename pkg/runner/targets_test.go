@@ -1,11 +1,14 @@
 package runner
 
 import (
+	"bytes"
 	"log"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/gologger/writer"
 	"github.com/projectdiscovery/ipranger"
 	"github.com/projectdiscovery/naabu/v2/pkg/scan"
 	"github.com/stretchr/testify/require"
@@ -188,4 +191,19 @@ func TestAddTargetStreamPortsRegistersBareHost(t *testing.T) {
 	dt, ok := ipranger.Hosts.Get("192.0.2.3")
 	require.True(t, ok)
 	require.Equal(t, "192.0.2.3", string(dt))
+}
+
+func TestAddTargetExcludedIPNamesHost(t *testing.T) {
+	buf := &bytes.Buffer{}
+	gologger.DefaultLogger.SetWriter(captureWriter{buf: buf})
+	t.Cleanup(func() { gologger.DefaultLogger.SetWriter(writer.NewCLI()) })
+
+	r, err := NewRunner(&Options{ExcludeIps: "127.0.0.1"})
+	require.NoError(t, err)
+	defer r.Close() //nolint:errcheck
+
+	require.NoError(t, r.AddTarget("127.0.0.1"))
+	require.False(t, r.scanner.IPRanger.Contains("127.0.0.1"))
+	require.Contains(t, buf.String(), "Skipping host 127.0.0.1 as it was excluded")
+	require.NotContains(t, buf.String(), "invalid host")
 }
