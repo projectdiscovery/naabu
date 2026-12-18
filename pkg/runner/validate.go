@@ -162,6 +162,12 @@ func (options *Options) ValidateOptions() error {
 		return errors.New("host discovery (-sn) can't be used with a proxy")
 	}
 
+	// -nmap-cli invokes nmap as a separate process without routing it through
+	// -proxy, so nmap would connect to targets directly from the scanning host.
+	if options.NmapCLI != "" && options.Proxy != "" {
+		return errors.New("-nmap-cli can't be used with a proxy")
+	}
+
 	if options.PortThreshold < 0 || options.PortThreshold > 65535 {
 		return errors.New("port threshold must be between 0 and 65535")
 	}
