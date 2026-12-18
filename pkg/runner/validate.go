@@ -37,6 +37,11 @@ func (options *Options) ValidateOptions() error {
 		return errNoInputList
 	}
 
+	// As in nmap, a discovery probe asks for host discovery, so it turns it on.
+	if options.hasProbes() {
+		options.WithHostDiscovery = true
+	}
+
 	if (options.WithHostDiscovery || options.OnlyHostDiscovery) && options.ScanType != SynScan {
 		gologger.Warning().Msgf("host discovery requires syn scan, automatically switching to syn scan")
 		options.ScanType = SynScan
@@ -143,11 +148,6 @@ func (options *Options) ValidateOptions() error {
 	if len(options.IPVersion) > 0 && !sliceutil.ContainsItems([]string{scan.IPv4, scan.IPv6}, options.IPVersion) {
 		return errors.New("IP Version must be 4 and/or 6")
 	}
-	// Return error if any host discovery related option is provided but host discovery is disabled
-	if !options.WithHostDiscovery && !options.OnlyHostDiscovery && options.hasProbes() {
-		return errors.New("discovery probes were provided but host discovery is disabled")
-	}
-
 	// Host Discovery mode needs privileged access
 	if options.OnlyHostDiscovery && !privileges.IsPrivileged {
 		if osutil.IsWindows() {
