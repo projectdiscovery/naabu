@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -162,6 +163,12 @@ func (options *Options) ValidateOptions() error {
 		return errors.New("host discovery (-sn) can't be used with a proxy")
 	}
 
+	if options.Proxy != "" {
+		if err := validateProxy(options.Proxy); err != nil {
+			return err
+		}
+	}
+
 	if options.PortThreshold < 0 || options.PortThreshold > 65535 {
 		return errors.New("port threshold must be between 0 and 65535")
 	}
@@ -297,4 +304,61 @@ func (options *Options) configureHostDiscovery(ports []*port.Port) {
 		options.TcpAckPingProbes = append(options.TcpAckPingProbes, "80")
 		options.TcpAckPingProbes = append(options.TcpAckPingProbes, "443")
 	}
+}
+
+// isValidProxyHost checks host syntax (IPv4, IPv6 with optional zone, or RFC-style
+// hostname) without performing DNS resolution.
+func isValidProxyHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if ipHost, _, ok := strings.Cut(host, "%"); ok {
+		return net.ParseIP(ipHost) != nil
+	}
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	trimmed := strings.TrimSuffix(host, ".")
+	if trimmed == "" || len(trimmed) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(trimmed, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range []byte(label) {
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// validateProxy checks that -proxy is a usable SOCKS5 proxy address: either a
+// bare host:port or a socks5:// / socks5h:// URL with a valid host and port.
+func validateProxy(value string) error {
+	hostport := value
+	if strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		if err != nil {
+			return fmt.Errorf("invalid proxy URL")
+		}
+		scheme := strings.ToLower(u.Scheme)
+		if scheme != "socks5" && scheme != "socks5h" {
+			return fmt.Errorf("unsupported proxy scheme %q: only socks5 and socks5h are supported", u.Scheme)
+		}
+		hostport = u.Host
+	}
+
+	host, portStr, err := net.SplitHostPort(hostport)
+	if err != nil || !isValidProxyHost(host) || portStr == "" {
+		return fmt.Errorf("invalid proxy address: expected host:port")
+	}
+
+	p, err := net.LookupPort("tcp", portStr)
+	if err != nil || p < 1 || p > 65535 {
+		return fmt.Errorf("invalid proxy port: expected port between 1 and 65535")
+	}
+	return nil
 }

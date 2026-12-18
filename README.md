@@ -115,7 +115,7 @@ CONFIGURATION:
    -nmap                            invoke nmap scan on targets (nmap must be installed) - Deprecated
    -nmap-cli string                 nmap command to run on found results (example: -nmap-cli 'nmap -sV')
    -r string                        list of custom resolver dns resolution (comma separated or from file)
-   -proxy string                    socks5 proxy (ip[:port] / fqdn[:port]
+   -proxy string                    socks5 proxy (ip:port / fqdn:port)
    -proxy-auth string               socks5 proxy authentication (username:password)
    -dns-order string                dns resolution order (p/l/lp/pl) (default "l")
    -sr, -system-resolver            use system DNS as fallback resolver
