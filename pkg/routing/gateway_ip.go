@@ -7,20 +7,25 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
 var (
-	GatewayMac = make(map[string]net.HardwareAddr)
+	gatewayMacMu sync.RWMutex
+	GatewayMac   = make(map[string]net.HardwareAddr)
 )
 
 func GetGatewayMac(gateway string) (net.HardwareAddr, error) {
 	if gateway == "" {
 		return nil, errors.New("gateway mac not found")
 	}
+	gatewayMacMu.RLock()
 	if IP, ok := GatewayMac[gateway]; ok {
+		gatewayMacMu.RUnlock()
 		return IP, nil
 	}
+	gatewayMacMu.RUnlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -57,7 +62,9 @@ func GetGatewayMac(gateway string) (net.HardwareAddr, error) {
 		}
 	}
 
+	gatewayMacMu.Lock()
 	GatewayMac[gateway] = mac
+	gatewayMacMu.Unlock()
 	return mac, nil
 }
 
@@ -77,7 +84,11 @@ func parseARPHardwareAddr(ip, output string) (net.HardwareAddr, error) {
 			hasIP := false
 			for _, f := range fields {
 				f = strings.Trim(f, "[](),")
-				if f == ip || (target.To4() != nil && f == target.String()) {
+				if f == ip {
+					hasIP = true
+					break
+				}
+				if parsed := net.ParseIP(f); parsed != nil && parsed.Equal(target) {
 					hasIP = true
 					break
 				}
