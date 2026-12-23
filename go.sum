@@ -165,8 +165,8 @@ github.com/projectdiscovery/goflags v0.2.5 h1:w9Y3PQS1e0A7+GqdnJ+D/BalFfTvHTZzxw
 github.com/projectdiscovery/goflags v0.2.5/go.mod h1:2S18AoVEC/hhXQvX6UPCj1fzM/pgI1rRuspH6PIsf+A=
 github.com/projectdiscovery/gologger v1.1.80 h1:6p+cg3Kw9Y3BS22HW63jlOUQ3GiYgaMDKZ02PmvEmbs=
 github.com/projectdiscovery/gologger v1.1.80/go.mod h1:NbKMqx/EtveQxkQyDPCWteNwFFPdISgrQ0EOl/ax+0U=
-github.com/projectdiscovery/gopacket v0.0.0-20261209222407-17ebf3cf6c6f h1:LgrWF4YMDIwfu4fczTRcTcvIFc6ApbjXaDjM48fGNsE=
-github.com/projectdiscovery/gopacket v0.0.0-20261209222407-17ebf3cf6c6f/go.mod h1:W+egQirPkaUd714akEmnTJCg3FVyVexoD9KkoQlHuKc=
+github.com/projectdiscovery/gopacket v0.0.0-20261223153425-fa69bfa8f85a h1:RS1GBajgvfxZ9bcKcGF8UBrxOzKCRY1hqpAwkf93eqc=
+github.com/projectdiscovery/gopacket v0.0.0-20261223153425-fa69bfa8f85a/go.mod h1:W+egQirPkaUd714akEmnTJCg3FVyVexoD9KkoQlHuKc=
 github.com/projectdiscovery/hmap v0.0.109 h1:UHybh3luwT3OG8wodYE8SxGxjUWu8hunh6VKPQ3tVr8=
 github.com/projectdiscovery/hmap v0.0.109/go.mod h1:VUuqq4maYdJ3OgNDK2KF3wCUGNfyzSzV6Nl2DIcbmxY=
 github.com/projectdiscovery/ipranger v0.0.78 h1:YL2RdX2euXDVqJMbaIww0O3KHN2jiXyUHjtxojMhClI=

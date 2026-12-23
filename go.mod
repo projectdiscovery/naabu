@@ -19,7 +19,7 @@ require (
 	github.com/projectdiscovery/gcache v0.0.0-20241015120333-12546c6e3f4c
 	github.com/projectdiscovery/goflags v0.2.5
 	github.com/projectdiscovery/gologger v1.1.80
-	github.com/projectdiscovery/gopacket v0.0.0-20261209222407-17ebf3cf6c6f
+	github.com/projectdiscovery/gopacket v0.0.0-20261223153425-fa69bfa8f85a
 	github.com/projectdiscovery/ipranger v0.0.78
 	github.com/projectdiscovery/mapcidr v1.1.97
 	github.com/projectdiscovery/networkpolicy v0.1.63
