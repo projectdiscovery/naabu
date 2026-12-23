@@ -193,6 +193,37 @@ func TestAddTargetStreamPortsRegistersBareHost(t *testing.T) {
 	require.Equal(t, "192.0.2.3", string(dt))
 }
 
+// TestAddTargetHostPortUsesPortList ensures that a port list from any of the
+// port flags is scanned for a host:port target, not only the one from -p.
+func TestAddTargetHostPortUsesPortList(t *testing.T) {
+	tests := map[string]struct {
+		options  *Options
+		wantAddr string
+	}{
+		"no port list": {options: &Options{}, wantAddr: "192.0.2.4:8443"},
+		"ports":        {options: &Options{Ports: "443"}, wantAddr: "192.0.2.4"},
+		"ports file":   {options: &Options{PortsFile: []string{"443"}}, wantAddr: "192.0.2.4"},
+		"top ports":    {options: &Options{TopPorts: "100"}, wantAddr: "192.0.2.4"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			ipranger, err := ipranger.New()
+			require.NoError(t, err)
+			defer func() { _ = ipranger.Close() }()
+
+			r := &Runner{options: tt.options, scanner: &scan.Scanner{IPRanger: ipranger}}
+			require.NoError(t, r.AddTarget("192.0.2.4:8443"))
+
+			var got []string
+			ipranger.Hosts.Scan(func(addr, _ []byte) error {
+				got = append(got, string(addr))
+				return nil
+			})
+			require.Equal(t, []string{tt.wantAddr}, got)
+		})
+	}
+}
+
 func TestAddTargetExcludedIPNamesHost(t *testing.T) {
 	buf := &bytes.Buffer{}
 	gologger.DefaultLogger.SetWriter(captureWriter{buf: buf})

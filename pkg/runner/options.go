@@ -521,6 +521,12 @@ func (options *Options) shouldUseRawPackets() bool {
 	return isOSSupported() && privileges.IsPrivileged && options.ScanType == SynScan && scan.PkgRouter != nil
 }
 
+// hasPortList reports whether the user chose the ports to scan with -p, -pf or
+// -tp. The port of a host:port target is scanned only when this is not the case.
+func (options *Options) hasPortList() bool {
+	return options.Ports != "" || len(options.PortsFile) > 0 || options.TopPorts != ""
+}
+
 // hasUDPPorts reports whether the user's port specification includes at least
 // one UDP port (i.e. a segment starting with "u:"). This is used at validation
 // time, before ParsePorts has expanded the port list, so we inspect the raw
