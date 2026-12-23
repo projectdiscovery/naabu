@@ -56,9 +56,14 @@ func (r *Runner) isExcluded(ip string) bool {
 }
 
 // getExcludeItems accepts every form -host does (URL, host:port, bracketed
-// IPv6). The port is dropped: exclusions apply to the whole host.
+// IPv6). The port is dropped: exclusions apply to the whole host. Blank
+// entries (an empty line in -ef, a trailing comma in -eh) are skipped.
 func (r *Runner) getExcludeItems(s string) ([]string, error) {
-	s = normalizeTarget(strings.TrimSpace(s))
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, nil
+	}
+	s = normalizeTarget(s)
 	if host, _, err := net.SplitHostPort(s); err == nil {
 		s = host
 	}
