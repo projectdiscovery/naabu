@@ -98,7 +98,7 @@ func (options *Options) ValidateOptions() error {
 	}
 
 	if fileutil.FileExists(options.Resolvers) {
-		for resolver, err := range fileutil.Lines(options.Resolvers) {
+		for resolver, err := range fileutil.Lines(options.Resolvers, fileutil.WithTrimSpace(), fileutil.WithSkipEmpty()) {
 			if err != nil {
 				return err
 			}
@@ -106,7 +106,9 @@ func (options *Options) ValidateOptions() error {
 		}
 	} else if options.Resolvers != "" {
 		for _, resolver := range strings.Split(options.Resolvers, ",") {
-			options.baseResolvers = append(options.baseResolvers, strings.TrimSpace(resolver))
+			if resolver = strings.TrimSpace(resolver); resolver != "" {
+				options.baseResolvers = append(options.baseResolvers, resolver)
+			}
 		}
 	}
 

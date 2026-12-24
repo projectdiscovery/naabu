@@ -2,6 +2,7 @@ package runner
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -307,5 +308,16 @@ func TestDiscoveryOnlyRejectsProxy(t *testing.T) {
 		err := opts.ValidateOptions()
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "host discovery (-sn) can't be used with a proxy")
+	}
+}
+
+func TestResolversSkipEmptyItems(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "resolvers.txt")
+	require.NoError(t, os.WriteFile(file, []byte("\n 1.1.1.1 \n\n8.8.8.8:53\n  \n"), 0o600))
+
+	for _, resolvers := range []string{file, ",1.1.1.1, ,8.8.8.8:53,"} {
+		o := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l", Resolvers: resolvers}
+		require.NoError(t, o.ValidateOptions())
+		assert.Equal(t, []string{"1.1.1.1", "8.8.8.8:53"}, o.baseResolvers, resolvers)
 	}
 }
