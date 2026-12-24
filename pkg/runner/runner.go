@@ -726,6 +726,11 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 		return nil
 	case r.options.Stream && r.options.Passive: // stream passive
 		showNetworkCapabilities(r.options)
+		passiveSources, err := newPassiveService(r.options)
+		if err != nil {
+			return err
+		}
+		useInternetDB := r.options.usesInternetDB()
 		// create retryablehttp instance
 		httpClient := retryablehttp.NewClient(retryablehttp.DefaultOptionsSingle)
 		r.scanner.ListenHandler.Phase.Set(scan.Scan)
@@ -744,6 +749,16 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 			}
 			if err := r.scanner.IPRanger.Add(cidr); err != nil {
 				gologger.Warning().Msgf("Couldn't track %s in scan results: %s\n", target, err)
+			}
+			if passiveSources != nil {
+				r.wgscan.Add()
+				go func(cidr string) {
+					defer r.wgscan.Done()
+					r.queryPassiveSources(ctx, passiveSources, cidr)
+				}(cidr)
+			}
+			if !useInternetDB {
+				continue
 			}
 			ipStream, _ := mapcidr.IPAddressesAsStream(cidr)
 			for ip := range ipStream {
@@ -780,28 +795,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 						return
 					}
 
-					var passivePorts []*port.Port
-					for _, p := range data.Ports {
-						pp := &port.Port{Port: p, Protocol: protocol.TCP}
-						passivePorts = append(passivePorts, pp)
-					}
-
-					filteredPorts, err := excludePorts(r.options, passivePorts)
-					if err != nil {
-						gologger.Warning().Msgf("Couldn't exclude ports for %s: %s\n", ip, err)
-						return
-					}
-					for _, p := range filteredPorts {
-						r.scanner.ScanResults.AddPort(ip, p)
-						// ignore OnReceive when verification is enabled
-						if r.options.Verify {
-							continue
-						}
-						if r.scanner.OnReceive != nil {
-							r.scanner.OnReceive(&result.HostResult{IP: ip, Ports: []*port.Port{p}})
-						}
-
-					}
+					r.addPassivePorts(ip, data.Ports)
 				}(ip)
 			}
 		}
