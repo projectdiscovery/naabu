@@ -2,8 +2,10 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -78,6 +80,42 @@ func (options *Options) usesInternetDB() bool {
 type passiveService struct {
 	session *sources.Session
 	agents  []sources.Agent
+	// secrets are the API keys, removed from errors before they are logged:
+	// uncover puts the request URL, which carries the key, in its errors.
+	secrets []string
+}
+
+// redact removes the API keys from err.
+func (service *passiveService) redact(err error) string {
+	msg := err.Error()
+	for _, secret := range service.secrets {
+		if secret != "" {
+			msg = strings.ReplaceAll(msg, secret, "[redacted]")
+		}
+	}
+	return msg
+}
+
+// passiveProxyURL turns -proxy and -proxy-auth into the URL the provider
+// session expects, like the DNS and service detection clients do.
+func passiveProxyURL(options *Options) string {
+	proxyURL := options.Proxy
+	if proxyURL == "" {
+		return ""
+	}
+	if !strings.Contains(proxyURL, "://") {
+		proxyURL = "socks5://" + proxyURL
+	}
+	if options.ProxyAuth != "" {
+		if u, err := url.Parse(proxyURL); err == nil {
+			creds := strings.SplitN(options.ProxyAuth, ":", 2)
+			if len(creds) == 2 {
+				u.User = url.UserPassword(creds[0], creds[1])
+				proxyURL = u.String()
+			}
+		}
+	}
+	return proxyURL
 }
 
 // newPassiveService returns a service for the keyed sources, or nil when only
@@ -105,11 +143,12 @@ func buildPassiveService(options *Options, names []string, keys sources.Keys) (*
 		}
 		service.agents = append(service.agents, source.agent)
 	}
-	session, err := sources.NewSession(&keys, options.Retries, 30, 10, names, time.Minute, options.Proxy)
+	session, err := sources.NewSession(&keys, options.Retries, 30, 10, names, time.Minute, passiveProxyURL(options))
 	if err != nil {
 		return nil, err
 	}
 	service.session = session
+	service.secrets = []string{keys.Shodan, keys.FofaKey, url.QueryEscape(keys.Shodan), url.QueryEscape(keys.FofaKey)}
 	return service, nil
 }
 
@@ -126,12 +165,12 @@ func (r *Runner) queryPassiveSources(ctx context.Context, service *passiveServic
 			Limit: passiveSourceLimit,
 		})
 		if err != nil {
-			gologger.Warning().Msgf("Couldn't query %s for %s: %s\n", agent.Name(), cidr, err)
+			gologger.Warning().Msgf("Couldn't query %s for %s: %s\n", agent.Name(), cidr, service.redact(err))
 			continue
 		}
 		for res := range results {
 			if res.Error != nil {
-				gologger.Warning().Msgf("Couldn't query %s for %s: %s\n", agent.Name(), cidr, res.Error)
+				gologger.Warning().Msgf("Couldn't query %s for %s: %s\n", agent.Name(), cidr, service.redact(res.Error))
 				continue
 			}
 			// Search engines can match on more than the address, so keep only
@@ -140,18 +179,34 @@ func (r *Runner) queryPassiveSources(ctx context.Context, service *passiveServic
 			if ip == nil || res.Port <= 0 || !network.Contains(ip) || r.isExcluded(res.IP) {
 				continue
 			}
-			r.addPassivePorts(ip.String(), []int{res.Port})
+			r.addPassivePortList(ip.String(), []*port.Port{{Port: res.Port, Protocol: resultProtocol(res)}})
 		}
 	}
 }
 
-// addPassivePorts records ports a passive source reported for ip.
+// resultProtocol returns the transport a result reports: Shodan banners carry
+// it as "transport", and also index UDP services.
+func resultProtocol(res sources.Result) protocol.Protocol {
+	var banner struct {
+		Transport string `json:"transport"`
+	}
+	if json.Unmarshal(res.Raw, &banner) == nil && banner.Transport == "udp" {
+		return protocol.UDP
+	}
+	return protocol.TCP
+}
+
+// addPassivePorts records TCP ports a passive source reported for ip.
 func (r *Runner) addPassivePorts(ip string, ports []int) {
 	var passivePorts []*port.Port
 	for _, p := range ports {
 		passivePorts = append(passivePorts, &port.Port{Port: p, Protocol: protocol.TCP})
 	}
+	r.addPassivePortList(ip, passivePorts)
+}
 
+// addPassivePortList records ports a passive source reported for ip.
+func (r *Runner) addPassivePortList(ip string, passivePorts []*port.Port) {
 	filteredPorts, err := excludePorts(r.options, passivePorts)
 	if err != nil {
 		gologger.Warning().Msgf("Couldn't exclude ports for %s: %s\n", ip, err)

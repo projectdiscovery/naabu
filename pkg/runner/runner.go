@@ -728,6 +728,11 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 		showNetworkCapabilities(r.options)
 		passiveSources, err := newPassiveService(r.options)
 		if err != nil {
+			// let the input producer finish
+			go func() {
+				for range r.streamChannel {
+				}
+			}()
 			return err
 		}
 		useInternetDB := r.options.usesInternetDB()

@@ -3,6 +3,8 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"sort"
 	"testing"
 
@@ -91,4 +93,53 @@ func TestQueryPassiveSources(t *testing.T) {
 		sort.Ints(got[hr.IP])
 	}
 	require.Equal(t, map[string][]int{"10.0.0.1": {22, 443}, "10.0.0.2": {80}}, got)
+}
+
+func TestPassiveServiceProxy(t *testing.T) {
+	keys := sources.Keys{Shodan: "k"}
+	for _, tc := range []struct{ proxy, auth, want string }{
+		{"127.0.0.1:1080", "", "socks5://127.0.0.1:1080"},
+		{"proxy.local:1080", "user:pass", "socks5://user:pass@proxy.local:1080"},
+		{"socks5://127.0.0.1:1080", "", "socks5://127.0.0.1:1080"},
+	} {
+		service, err := buildPassiveService(&Options{Proxy: tc.proxy, ProxyAuth: tc.auth}, []string{"shodan"}, keys)
+		require.NoError(t, err)
+		req, err := http.NewRequest(http.MethodGet, "https://api.shodan.io/", nil)
+		require.NoError(t, err)
+		got, err := service.session.Client.HTTPClient.Transport.(*http.Transport).Proxy(req)
+		require.NoError(t, err)
+		require.NotNil(t, got, "keyed queries must go through -proxy %s", tc.proxy)
+		require.Equal(t, tc.want, got.String())
+	}
+}
+
+func TestPassiveServiceRedactsKeys(t *testing.T) {
+	service, err := buildPassiveService(&Options{}, []string{"shodan", "fofa"}, sources.Keys{Shodan: "shodansecret", FofaEmail: "e", FofaKey: "fofasecret"})
+	require.NoError(t, err)
+	// the error uncover's Session.Do returns on a non-200 reply
+	msg := service.redact(errors.New("unexpected status code 401 received from https://api.shodan.io/shodan/host/search?key=shodansecret&query=net:10.0.0.1/32&page=1 and https://fofa.info/api/v1/search/all?key=fofasecret"))
+	require.NotContains(t, msg, "shodansecret")
+	require.NotContains(t, msg, "fofasecret")
+	require.Contains(t, msg, "key=[redacted]")
+}
+
+func TestQueryPassiveSourcesTransport(t *testing.T) {
+	r, err := NewRunner(&Options{ExcludePorts: goflags.StringSlice{"u:161"}})
+	require.NoError(t, err)
+
+	agent := &fakePassiveAgent{name: "shodan", results: []sources.Result{
+		{IP: "10.0.0.1", Port: 53, Raw: []byte(`{"transport":"udp","port":53}`)},
+		{IP: "10.0.0.1", Port: 161, Raw: []byte(`{"transport":"udp","port":161}`)}, // excluded udp port
+		{IP: "10.0.0.1", Port: 22, Raw: []byte(`{"transport":"tcp","port":22}`)},
+		{IP: "10.0.0.1", Port: 80, Raw: []byte(`["10.0.0.1","80",""]`)}, // fofa row
+	}}
+	r.queryPassiveSources(context.Background(), &passiveService{agents: []sources.Agent{agent}}, "10.0.0.1/32")
+
+	got := map[string]bool{}
+	for hr := range r.scanner.ScanResults.GetIPsPorts() {
+		for _, p := range hr.Ports {
+			got[fmt.Sprintf("%d/%s", p.Port, p.Protocol)] = true
+		}
+	}
+	require.Equal(t, map[string]bool{"53/udp": true, "22/tcp": true, "80/tcp": true}, got)
 }
