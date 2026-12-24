@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	asnmap "github.com/projectdiscovery/asnmap/libs"
 	fileutil "github.com/projectdiscovery/utils/file"
 	"github.com/stretchr/testify/require"
 )
@@ -62,15 +63,16 @@ func TestParseExcludedIpsSkipsBlankEntries(t *testing.T) {
 }
 
 func TestParseExcludedIpsASN(t *testing.T) {
-	orig := cidrsForASN
-	t.Cleanup(func() { cidrsForASN = orig })
-	cidrsForASN = func(value string) ([]*net.IPNet, error) {
+	orig := asnData
+	t.Cleanup(func() { asnData = orig })
+	asnData = func(value string) ([]*asnmap.Response, error) {
 		if value != "AS64500" {
 			return nil, errors.New("unknown asn " + value)
 		}
-		_, v4, _ := net.ParseCIDR("192.0.2.0/24")
-		_, v6, _ := net.ParseCIDR("2001:db8::/32")
-		return []*net.IPNet{v4, v6}, nil
+		return []*asnmap.Response{
+			{FirstIp: "192.0.2.0", LastIp: "192.0.2.255"},
+			{FirstIp: "2001:db8::", LastIp: "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff"},
+		}, nil
 	}
 
 	r, err := NewRunner(&Options{ExcludeIps: "AS64500,7.7.7.7"})
@@ -86,6 +88,11 @@ func TestParseExcludedIpsASN(t *testing.T) {
 
 	_, err = r.parseExcludedIps(&Options{ExcludeIps: "AS64501"})
 	require.ErrorContains(t, err, "unknown asn AS64501")
+
+	// A URL whose host looks like an ASN is a hostname, not an ASN.
+	_, err = r.parseExcludedIps(&Options{ExcludeIps: "https://as64500/"})
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "unknown asn")
 }
 
 func TestIsExcluded(t *testing.T) {
