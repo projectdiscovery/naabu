@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"errors"
 	"log"
 	"net"
 	"os"
@@ -58,6 +59,33 @@ func TestParseExcludedIpsSkipsBlankEntries(t *testing.T) {
 	actual, err := r.parseExcludedIps(&Options{ExcludeIps: "7.7.7.7, 8.8.8.8,", ExcludeIpsFile: file})
 	require.NoError(t, err)
 	require.Equal(t, []string{"7.7.7.7", "8.8.8.8", "1.1.1.1", "10.0.0.0/8"}, actual)
+}
+
+func TestParseExcludedIpsASN(t *testing.T) {
+	orig := cidrsForASN
+	t.Cleanup(func() { cidrsForASN = orig })
+	cidrsForASN = func(value string) ([]*net.IPNet, error) {
+		if value != "AS64500" {
+			return nil, errors.New("unknown asn " + value)
+		}
+		_, v4, _ := net.ParseCIDR("192.0.2.0/24")
+		_, v6, _ := net.ParseCIDR("2001:db8::/32")
+		return []*net.IPNet{v4, v6}, nil
+	}
+
+	r, err := NewRunner(&Options{ExcludeIps: "AS64500,7.7.7.7"})
+	require.NoError(t, err)
+	defer r.Close() //nolint:errcheck
+
+	actual, err := r.parseExcludedIps(r.options)
+	require.NoError(t, err)
+	require.Equal(t, []string{"192.0.2.0/24", "2001:db8::/32", "7.7.7.7"}, actual)
+	require.True(t, r.isExcluded("192.0.2.10"))
+	require.True(t, r.isExcluded("2001:db8::1"))
+	require.False(t, r.isExcluded("198.51.100.1"))
+
+	_, err = r.parseExcludedIps(&Options{ExcludeIps: "AS64501"})
+	require.ErrorContains(t, err, "unknown asn AS64501")
 }
 
 func TestIsExcluded(t *testing.T) {

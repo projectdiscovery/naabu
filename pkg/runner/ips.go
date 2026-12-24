@@ -4,6 +4,7 @@ import (
 	"net"
 	"strings"
 
+	"github.com/projectdiscovery/mapcidr/asn"
 	fileutil "github.com/projectdiscovery/utils/file"
 	iputil "github.com/projectdiscovery/utils/ip"
 )
@@ -55,15 +56,30 @@ func (r *Runner) isExcluded(ip string) bool {
 	return r.excludedIpsNP != nil && !r.excludedIpsNP.ValidateAddress(ip)
 }
 
+// cidrsForASN is a variable so tests can avoid the asnmap API.
+var cidrsForASN = asn.GetCIDRsForASNNum
+
 // getExcludeItems accepts every form -host does (URL, host:port, bracketed
-// IPv6). The port is dropped: exclusions apply to the whole host. Blank
+// IPv6, ASN). The port is dropped: exclusions apply to the whole host. Blank
 // entries (an empty line in -ef, a trailing comma in -eh) are skipped.
 func (r *Runner) getExcludeItems(s string) ([]string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return nil, nil
 	}
+	isURL := strings.Contains(s, "://")
 	s = normalizeTarget(s)
+	if !isURL && asn.IsASN(s) {
+		cidrs, err := cidrsForASN(s)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]string, 0, len(cidrs))
+		for _, cidr := range cidrs {
+			items = append(items, cidr.String())
+		}
+		return items, nil
+	}
 	if host, _, err := net.SplitHostPort(s); err == nil {
 		s = host
 	}
