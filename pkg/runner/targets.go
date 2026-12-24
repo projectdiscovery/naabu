@@ -217,7 +217,10 @@ func (r *Runner) AddTarget(target string) error {
 	for _, ip := range ips {
 		if r.options.Stream {
 			if hasPort {
-				r.streamChannel <- Target{Ip: ip, Port: port}
+				// With a port list, active streaming must not scan the input port.
+				if r.options.Passive || !r.options.hasPortList() {
+					r.streamChannel <- Target{Ip: ip, Port: port}
+				}
 				if r.options.hasPortList() {
 					// Active streaming needs the /32 record so the configured
 					// port list is scanned. In passive mode the ip:port record
