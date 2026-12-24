@@ -213,7 +213,9 @@ func (r *Runner) integrateNmapResults(nmapResult *nmap.Run) {
 					serviceInfo += ")"
 				}
 
-				gologger.Silent().Msgf("  %d/%s%s", naabuPort.Port, naabuPort.Protocol, serviceInfo)
+				if !r.options.DisableStdout {
+					gologger.Silent().Msgf("  %d/%s%s", naabuPort.Port, naabuPort.Protocol, serviceInfo)
+				}
 			}
 		}
 
