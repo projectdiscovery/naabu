@@ -193,6 +193,74 @@ func TestAddTargetStreamPortsRegistersBareHost(t *testing.T) {
 	require.Equal(t, "192.0.2.3", string(dt))
 }
 
+// TestAddTargetHostPortUsesPortList ensures that a port list from any of the
+// port flags is scanned for a host:port target, not only the one from -p.
+func TestAddTargetHostPortUsesPortList(t *testing.T) {
+	tests := map[string]struct {
+		options  *Options
+		wantAddr string
+	}{
+		"no port list": {options: &Options{}, wantAddr: "192.0.2.4:8443"},
+		"ports":        {options: &Options{Ports: "443"}, wantAddr: "192.0.2.4"},
+		"ports file":   {options: &Options{PortsFile: []string{"443"}}, wantAddr: "192.0.2.4"},
+		"top ports":    {options: &Options{TopPorts: "100"}, wantAddr: "192.0.2.4"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			ipranger, err := ipranger.New()
+			require.NoError(t, err)
+			defer func() { _ = ipranger.Close() }()
+
+			r := &Runner{options: tt.options, scanner: &scan.Scanner{IPRanger: ipranger}}
+			require.NoError(t, r.AddTarget("192.0.2.4:8443"))
+
+			var got []string
+			ipranger.Hosts.Scan(func(addr, _ []byte) error {
+				got = append(got, string(addr))
+				return nil
+			})
+			require.Equal(t, []string{tt.wantAddr}, got)
+		})
+	}
+}
+
+// TestAddTargetActiveStreamEmitsSingleRecord ensures that active stream mode
+// scans either the port list or the port of a host:port target, never both.
+func TestAddTargetActiveStreamEmitsSingleRecord(t *testing.T) {
+	cidr := Target{Cidr: "192.0.2.5/32"}
+	tests := map[string]struct {
+		options *Options
+		want    Target
+	}{
+		"no port list": {options: &Options{}, want: Target{Ip: "192.0.2.5", Port: "8443"}},
+		"ports":        {options: &Options{Ports: "443"}, want: cidr},
+		"ports file":   {options: &Options{PortsFile: []string{"443"}}, want: cidr},
+		"top ports":    {options: &Options{TopPorts: "100"}, want: cidr},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			ipranger, err := ipranger.New()
+			require.NoError(t, err)
+			defer func() { _ = ipranger.Close() }()
+
+			tt.options.Stream = true
+			r := &Runner{
+				options:       tt.options,
+				scanner:       &scan.Scanner{IPRanger: ipranger},
+				streamChannel: make(chan Target, 2),
+			}
+			require.NoError(t, r.AddTarget("192.0.2.5:8443"))
+			close(r.streamChannel)
+
+			var got []Target
+			for target := range r.streamChannel {
+				got = append(got, target)
+			}
+			require.Equal(t, []Target{tt.want}, got)
+		})
+	}
+}
+
 func TestAddTargetExcludedIPNamesHost(t *testing.T) {
 	buf := &bytes.Buffer{}
 	gologger.DefaultLogger.SetWriter(captureWriter{buf: buf})

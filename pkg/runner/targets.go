@@ -217,8 +217,11 @@ func (r *Runner) AddTarget(target string) error {
 	for _, ip := range ips {
 		if r.options.Stream {
 			if hasPort {
-				r.streamChannel <- Target{Ip: ip, Port: port}
-				if len(r.options.Ports) > 0 {
+				// With a port list, active streaming must not scan the input port.
+				if r.options.Passive || !r.options.hasPortList() {
+					r.streamChannel <- Target{Ip: ip, Port: port}
+				}
+				if r.options.hasPortList() {
 					// Active streaming needs the /32 record so the configured
 					// port list is scanned. In passive mode the ip:port record
 					// already derives this /32, and emitting both issues two
@@ -234,7 +237,7 @@ func (r *Runner) AddTarget(target string) error {
 					// output does not fall back to the bare IP
 					gologger.Warning().Msgf("%s\n", err)
 				}
-				if r.options.Passive && len(r.options.Ports) == 0 {
+				if r.options.Passive && !r.options.hasPortList() {
 					// Passive results surface on whatever ports Shodan reports,
 					// not necessarily the input port, so also register the bare
 					// IP; recoverHostnames falls back to it when no ip:port key
@@ -251,7 +254,7 @@ func (r *Runner) AddTarget(target string) error {
 				}
 			}
 		} else if hasPort {
-			if len(r.options.Ports) > 0 {
+			if r.options.hasPortList() {
 				// The configured port list is scanned, not the input port, so
 				// store the bare host instead of labeling every scanned port
 				// with the input's port.
