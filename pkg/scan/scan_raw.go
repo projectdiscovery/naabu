@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -182,15 +183,23 @@ func buildListenHandler() (*ListenHandler, error) {
 	if err != nil {
 		// Windows forbids bind() on raw IPPROTO_TCP sockets. SYN scans there
 		// use Npcap for both inject and capture instead of ListenIP.
+		// macOS non-root (BPF access granted via ChmodBPF/access_bpf) also
+		// cannot open raw IP sockets; it uses the pcap inject path instead.
 		if runtime.GOOS == "windows" {
 			gologger.Debug().Msgf("ip4:tcp raw socket unavailable (%s); using npcap for SYN transmit", err)
+		} else if runtime.GOOS == "darwin" {
+			gologger.Debug().Msgf("ip4:tcp raw socket unavailable (%s); using pcap for SYN transmit", err)
 		} else {
 			return nil, fmt.Errorf("could not setup ip4:tcp: %s", err)
 		}
 	}
 	listenHandler.UdpConn4, err = net.ListenIP("ip4:udp", &net.IPAddr{IP: net.ParseIP("0.0.0.0")})
 	if err != nil {
-		return nil, fmt.Errorf("could not setup ip4:udp: %s", err)
+		if runtime.GOOS == "darwin" {
+			gologger.Debug().Msgf("ip4:udp raw socket unavailable (%s); UDP scan unavailable", err)
+		} else {
+			return nil, fmt.Errorf("could not setup ip4:udp: %s", err)
+		}
 	}
 
 	listenHandler.TcpConn6, _ = net.ListenIP("ip6:tcp", &net.IPAddr{IP: net.ParseIP("::")})
@@ -1245,6 +1254,39 @@ func SetupHandlers() error {
 		return SetupHandler(NetworkInterface)
 	}
 
+	// macOS non-root using BPF permissions (ChmodBPF / access_bpf):
+	// only 4 /dev/bpf* devices are accessible, so opening capture handles on
+	// every up interface (each requiring two handles) exhausts them and the
+	// cleanup path tears down the working handles. Open just the interface
+	// selected by the default route; fall back to the first up non-loopback
+	// interface with a hardware address.
+	if runtime.GOOS == "darwin" && os.Geteuid() != 0 {
+		var picked *net.Interface
+		if PkgRouter != nil {
+			if itf, _, _, err := PkgRouter.Route(net.IPv4(1, 1, 1, 1)); err == nil && itf != nil {
+				picked = itf
+			}
+		}
+		if picked == nil {
+			itfs, err := net.Interfaces()
+			if err != nil {
+				return err
+			}
+			for i := range itfs {
+				itf := itfs[i]
+				if itf.Flags&net.FlagUp == 0 || itf.Flags&net.FlagLoopback != 0 || len(itf.HardwareAddr) == 0 {
+					continue
+				}
+				picked = &itf
+				break
+			}
+		}
+		if picked == nil {
+			return errors.New("no usable network interface found")
+		}
+		return SetupHandler(picked.Name)
+	}
+
 	// listen on all interfaces manually
 	// unfortunately s.SetupHandler("any") causes ip4 to be ignored
 	itfs, err := net.Interfaces()
@@ -1281,6 +1323,11 @@ func SetupHandler(interfaceName string) error {
 	err := SetupHandlerUnix(interfaceName, bpfFilter, protocol.TCP)
 	if err != nil {
 		return err
+	}
+	// macOS non-root BPF mode: the ARP capture handle is only needed for ARP
+	// ping host discovery, and opening it costs another scarce /dev/bpf* device.
+	if runtime.GOOS == "darwin" && os.Geteuid() != 0 {
+		return nil
 	}
 	// arp filter should be improved with source mac
 	// https://stackoverflow.com/questions/40196549/bpf-expression-to-capture-only-arp-reply-packets
