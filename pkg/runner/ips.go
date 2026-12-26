@@ -50,7 +50,8 @@ func (r *Runner) parseExcludedIps(options *Options) ([]string, error) {
 }
 
 // isExcluded reports whether ip matches the user supplied exclude list
-// (-exclude-hosts / -exclude-file) or nonUnicastRanges.
+// (-exclude-hosts / -exclude-file), the deny list of a library caller's
+// NetworkPolicyOptions, or nonUnicastRanges.
 func (r *Runner) isExcluded(ip string) bool {
 	return r.excludedIpsNP != nil && !r.excludedIpsNP.ValidateAddress(ip)
 }
