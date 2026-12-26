@@ -19,12 +19,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/projectdiscovery/gcache"
 	"github.com/miekg/dns"
 	"github.com/pkg/errors"
 	"github.com/projectdiscovery/blackrock"
 	"github.com/projectdiscovery/clistats"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
+	"github.com/projectdiscovery/gcache"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/mapcidr"
 	"github.com/projectdiscovery/naabu/v2/pkg/fingerprint"
@@ -68,6 +68,9 @@ type Runner struct {
 	// countFiltered is set when -port-state can derive filtered ports; see
 	// enableFilteredCount.
 	countFiltered bool
+	// scanTargets4/scanTargets6 are the probed targets of the current scan, used
+	// by -port-state to report hosts that never answered. See enableFilteredCount.
+	scanTargets4, scanTargets6 []*net.IPNet
 	// portStatesFor and portStatesCache memoize portStates for one result set,
 	// since the console, file and nmap outputs all need the same view.
 	portStatesMu    sync.Mutex
@@ -852,6 +855,10 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 			return err
 		}
 		r.enableFilteredCount(targetsWithPort)
+		// The probed targets are kept so -port-state can report a host whose every
+		// probe went unanswered: such a host never enters the result, so it had no
+		// closed port to seed it and its filtered count was never reported.
+		r.scanTargets4, r.scanTargets6 = targetsV4, targetsv6
 		var targetsCount, portsCount, targetsWithPortCount uint64
 		for _, target := range append(targetsV4, targetsv6...) {
 			if target == nil {

@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
+	"net"
 	"os"
 	"sort"
 	"time"
 
 	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/mapcidr"
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
 	"github.com/projectdiscovery/naabu/v2/pkg/result"
@@ -71,6 +73,7 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 		}
 	}
 	allTCP, webTCP := r.probedTCPPorts()
+	r.addUnansweredHosts(states, allTCP, webTCP)
 	for ip, s := range states {
 		// -port-threshold stops probing a host early, so its silent ports
 		// were not all probed.
@@ -88,6 +91,42 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 		}
 	}
 	return states
+}
+
+// addUnansweredHosts records every probed host that produced no answer at all as
+// fully filtered. A host that answers nothing never reaches the result, so
+// without this its filtered ports were the one case -port-state stayed silent
+// about: a firewall that drops every probe is exactly that host. It re-streams
+// the targets instead of holding them, so memory stays bounded by the hosts that
+// did answer.
+func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, allTCP, webTCP int) {
+	for _, targets := range [][]*net.IPNet{r.scanTargets4, r.scanTargets6} {
+		for _, target := range targets {
+			if target == nil {
+				continue
+			}
+			stream, err := mapcidr.IPAddressesAsStream(target.String())
+			if err != nil {
+				continue
+			}
+			for ip := range stream {
+				if _, seen := states[ip]; seen {
+					continue
+				}
+				if r.isExcluded(ip) || !ipMatchesIpVersions(ip, r.options.IPVersion...) {
+					continue
+				}
+				probed := allTCP
+				// Port 0 passes only for hosts the CDN rule leaves unrestricted.
+				if !r.canIScanIfCDN(ip, &port.Port{}) {
+					probed = webTCP
+				}
+				if probed > 0 {
+					states[ip] = hostPortStates{filtered: probed}
+				}
+			}
+		}
+	}
 }
 
 // probedTCPPorts counts the tcp ports in the scan list, and those of them a

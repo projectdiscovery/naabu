@@ -223,6 +223,11 @@ func writeNmapXML(w io.Writer, hosts []nmapHostData, scanType string, start, end
 			}
 		} else if len(h.closed) > 0 {
 			hostReason = reasonReset
+		} else if h.filtered > 0 {
+			// A host that was probed and never answered is not "assumed up by the
+			// user": every probe went unanswered, which is what the filtered count
+			// on its ports already says.
+			hostReason = reasonNoReply
 		}
 		xh := xmlHost{
 			Status:    xmlStatus{State: "up", Reason: hostReason},
