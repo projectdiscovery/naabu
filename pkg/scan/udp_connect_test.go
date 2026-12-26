@@ -31,9 +31,9 @@ func udpResponder(t *testing.T, reply []byte) int {
 			if readErr != nil {
 				return
 			}
-			if _, writeErr := conn.WriteTo(reply, addr); writeErr != nil {
-				return
-			}
+			// A failed reply for one probe (e.g. a datagram over the local MTU)
+			// must not stop the responder: the next test case needs it.
+			_, _ = conn.WriteTo(reply, addr)
 		}
 	}()
 
@@ -118,7 +118,7 @@ func TestConnectPortUDPProbesDirectlyWithProxySet(t *testing.T) {
 // message-too-long error and unix truncates it without one. Either way the port
 // answered.
 func TestConnectPortUDPAcceptsOversizedReply(t *testing.T) {
-	udpPort := udpResponder(t, bytes.Repeat([]byte("x"), udpProbeReadSize*2))
+	udpPort := udpResponder(t, bytes.Repeat([]byte("x"), udpProbeReadSize+512))
 
 	s := &Scanner{timeout: udpConnectTestTimeout}
 	p := &port.Port{Port: udpPort, Protocol: protocol.UDP}
