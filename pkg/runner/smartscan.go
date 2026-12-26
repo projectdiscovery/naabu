@@ -207,6 +207,10 @@ func (r *Runner) scanSinglePortOnTargets(ctx context.Context, targets []*net.IPN
 			// IPv6 and UDP go through the scanner, on the fast sender's pacer
 			// when there is one, so a mixed target set keeps one -rate budget.
 			r.enumerateRaw(ctx, ip, p, rawWait(pace, r.takeLimiter))
+			// a cancelled wait sends nothing; stop before counting it
+			if ctx.Err() != nil {
+				return
+			}
 		default:
 			r.wgscan.Add()
 			go r.handleHostPort(ctx, ip, payload, p)
