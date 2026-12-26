@@ -557,15 +557,21 @@ func substituteGroups(template string, submatches []string) string {
 	if template == "" || len(submatches) == 0 {
 		return template
 	}
-	result := template
-	upper := len(submatches) - 1
-	if upper > 9 {
-		upper = 9
+	var b strings.Builder
+	b.Grow(len(template))
+	for i := 0; i < len(template); {
+		if template[i] == '$' && i+1 < len(template) && template[i+1] >= '1' && template[i+1] <= '9' {
+			idx := int(template[i+1] - '0')
+			if idx < len(submatches) {
+				b.WriteString(submatches[idx])
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(template[i])
+		i++
 	}
-	for i := upper; i >= 1; i-- {
-		result = strings.ReplaceAll(result, "$"+strconv.Itoa(i), submatches[i])
-	}
-	return result
+	return b.String()
 }
 
 func substituteGroupsList(templates []string, submatches []string) []string {
@@ -650,6 +656,10 @@ func extractRegexLiteralPrefix(pattern string) (prefix []byte, anchored bool) {
 			case 'v':
 				buf = append(buf, '\v')
 			case '0':
+				if i+2 < len(pattern) && pattern[i+2] >= '0' && pattern[i+2] <= '7' {
+					// PCRE octal escape (\0nn), not a literal NUL followed by digits.
+					return buf, anchored
+				}
 				buf = append(buf, 0)
 			default:
 				if (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') {
