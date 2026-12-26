@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/projectdiscovery/freeport"
+	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/gopacket"
 	"github.com/projectdiscovery/gopacket/layers"
 	"github.com/projectdiscovery/gopacket/pcap"
-	"github.com/projectdiscovery/freeport"
-	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/projectdiscovery/naabu/v2/pkg/privileges"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
@@ -428,25 +428,72 @@ func linkDestinationMAC(gateway, dst net.IP) (net.HardwareAddr, error) {
 
 func sendAsyncUDP4(listenHandler *ListenHandler, ip string, p *port.Port, pkgFlag PkgFlag) {
 	// Construct all the network layers we need.
+	var eth layers.Ethernet
 	ip4 := layers.IPv4{
 		DstIP:    net.ParseIP(ip),
 		Version:  4,
 		TTL:      255,
 		Protocol: layers.IPProtocolUDP,
 	}
-	_, _, sourceIP, err := PkgRouter.Route(ip4.DstIP)
-	if err != nil {
-		gologger.Debug().Msgf("could not find route to host %s:%d: %s\n", ip, p.Port, err)
-		return
-	} else if sourceIP == nil {
-		gologger.Debug().Msgf("could not find correct source ipv4 for %s:%d\n", ip, p.Port)
-		return
-	}
 
-	if listenHandler.SourceIp4 != nil {
-		ip4.SrcIP = listenHandler.SourceIp4
-	} else {
+	hasSourceIp := listenHandler.SourceIp4 != nil
+	// Windows forbids binding raw IPPROTO_UDP sockets and macOS non-root
+	// (BPF access granted via ChmodBPF/access_bpf) cannot open raw IP
+	// sockets at all; fall back to pcap injection for the datagram.
+	usePcap := listenHandler.UdpConn4 == nil
+	var iface *net.Interface
+	if usePcap {
+		var itf *net.Interface
+		var gateway, sourceIP net.IP
+		var err error
+		if hasSourceIp {
+			itf, gateway, _, err = PkgRouter.RouteWithSrc(listenHandler.SourceHW, listenHandler.SourceIp4, ip4.DstIP)
+			sourceIP = listenHandler.SourceIp4
+		} else {
+			itf, gateway, sourceIP, err = PkgRouter.Route(ip4.DstIP)
+		}
+		if err != nil {
+			gologger.Debug().Msgf("could not find route to host %s:%d: %s\n", ip, p.Port, err)
+			return
+		} else if sourceIP == nil || itf == nil {
+			gologger.Debug().Msgf("could not find correct source ipv4 for %s:%d\n", ip, p.Port)
+			return
+		}
+		srcHW := listenHandler.SourceHW
+		if len(srcHW) == 0 {
+			srcHW = itf.HardwareAddr
+		}
+		if len(srcHW) == 0 {
+			gologger.Debug().Msgf("could not find source MAC for %s:%d\n", ip, p.Port)
+			return
+		}
+		dstMAC, err := linkDestinationMAC(gateway, ip4.DstIP)
+		if err != nil {
+			gologger.Debug().Msgf("could not find gateway MAC %s:%d: %s\n", ip, p.Port, err)
+			return
+		}
+		eth = layers.Ethernet{
+			EthernetType: layers.EthernetTypeIPv4,
+			SrcMAC:       srcHW,
+			DstMAC:       dstMAC,
+		}
 		ip4.SrcIP = sourceIP
+		iface = itf
+	} else {
+		_, _, sourceIP, err := PkgRouter.Route(ip4.DstIP)
+		if err != nil {
+			gologger.Debug().Msgf("could not find route to host %s:%d: %s\n", ip, p.Port, err)
+			return
+		} else if sourceIP == nil {
+			gologger.Debug().Msgf("could not find correct source ipv4 for %s:%d\n", ip, p.Port)
+			return
+		}
+
+		if hasSourceIp {
+			ip4.SrcIP = listenHandler.SourceIp4
+		} else {
+			ip4.SrcIP = sourceIP
+		}
 	}
 
 	udp := layers.UDP{
@@ -454,19 +501,25 @@ func sendAsyncUDP4(listenHandler *ListenHandler, ip string, p *port.Port, pkgFla
 		DstPort: layers.UDPPort(p.Port),
 	}
 
-	err = udp.SetNetworkLayerForChecksum(&ip4)
-	if err != nil {
+	if err := udp.SetNetworkLayerForChecksum(&ip4); err != nil {
 		gologger.Debug().Msgf("Can not set network layer for %s:%d port: %s\n", ip, p.Port, err)
-	} else {
-		if listenHandler.UdpConn4 == nil {
-			gologger.Debug().Msgf("UdpConn4 is nil, cannot send packet to %s:%d\n", ip, p.Port)
-			return
-		}
+		return
+	}
 
-		err = sendWithConn(ip, listenHandler.UdpConn4, listenHandler.udpLayersWithProbe(&udp, p.Port)...)
-		if err != nil {
+	if usePcap && iface != nil && len(eth.DstMAC) > 0 {
+		layersToSend := append([]gopacket.SerializableLayer{&eth, &ip4}, listenHandler.udpLayersWithProbe(&udp, p.Port)...)
+		if err := sendWithHandler(ip, iface, layersToSend...); err != nil {
 			gologger.Debug().Msgf("Can not send packet to %s:%d port: %s\n", ip, p.Port, err)
 		}
+		return
+	}
+	if listenHandler.UdpConn4 == nil {
+		gologger.Debug().Msgf("UdpConn4 is nil, cannot send packet to %s:%d\n", ip, p.Port)
+		return
+	}
+
+	if err := sendWithConn(ip, listenHandler.UdpConn4, listenHandler.udpLayersWithProbe(&udp, p.Port)...); err != nil {
+		gologger.Debug().Msgf("Can not send packet to %s:%d port: %s\n", ip, p.Port, err)
 	}
 }
 

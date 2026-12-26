@@ -115,7 +115,7 @@ type Scanner struct {
 	ScanType             string
 	ListenHandler        *ListenHandler
 	OnReceive            result.ResultFn
-	workersWg sync.WaitGroup
+	workersWg            sync.WaitGroup
 	// cancelWorkers cancels the context that drives the result workers so that
 	// Close can release them even when the scan context has not been cancelled
 	// yet (e.g. Close called out of order or on early teardown). Without it
@@ -444,6 +444,18 @@ func (s *Scanner) UDPResultWorker(ctx context.Context) {
 				}
 			} else if s.ListenHandler.Phase.Is(Scan) || s.stream {
 				gologger.Debug().Msgf("Received Transport (UDP) scan response from from ipv4:%s ipv6:%s port:%d\n", ip.ipv4, ip.ipv6, ip.port.Port)
+				// Mirror TCPResultWorker: streaming callers (e.g. SDK mode)
+				// receive UDP discoveries through OnReceive as they arrive
+				// instead of only seeing them in the final OnResult.
+				if s.OnReceive != nil {
+					singlePort := []*port.Port{ip.port}
+					if ip.ipv4 != "" {
+						s.OnReceive(&result.HostResult{IP: ip.ipv4, Ports: singlePort})
+					}
+					if ip.ipv6 != "" {
+						s.OnReceive(&result.HostResult{IP: ip.ipv6, Ports: singlePort})
+					}
+				}
 				if ip.ipv4 != "" {
 					s.ScanResults.AddPort(ip.ipv4, ip.port)
 				}
