@@ -2,13 +2,11 @@ package scan
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"syscall"
 
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
-	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
 )
 
 // ConnectVerify is used to verify if ports are accurate using a connect request
@@ -19,14 +17,9 @@ func (s *Scanner) ConnectVerify(host string, ports []*port.Port) []*port.Port {
 			conn net.Conn
 			err  error
 		)
-		if p.Protocol == protocol.UDP && s.proxyDialer != nil {
-			// The socks5 dialer accepts only the tcp networks, so keep the
-			// direct UDP probe the verification always used.
-			target := net.JoinHostPort(host, fmt.Sprint(p.Port))
-			conn, err = net.DialTimeout(p.Protocol.String(), target, s.timeout)
-		} else {
-			conn, err = s.dialTarget(host, p, s.timeout, true)
-		}
+		// dialTarget keeps a UDP probe on its direct socket even when a proxy is
+		// configured, so both protocols go through the same dial.
+		conn, err = s.dialTarget(host, p, s.timeout, true)
 		if err != nil {
 			s.countLocalFailure(err)
 			continue
