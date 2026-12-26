@@ -552,9 +552,11 @@ func (s *Scanner) dialTarget(host string, p *port.Port, timeout time.Duration, f
 }
 
 // udpProbeReadSize bounds the datagram probeUDP reads. The payload is never
-// inspected, so one MTU is enough to accept any reply without truncating the
-// read into an error.
-const udpProbeReadSize = 1500
+// inspected, so the buffer only has to be large enough that an ordinary reply
+// fits; a larger one is still an answer, either truncated silently (unix) or
+// reported as a message-too-long error (windows). 8192 is the buffer the
+// previous io.Copy loop used.
+const udpProbeReadSize = 8192
 
 // probeUDP sends one probe on a connected UDP socket and waits for one
 // datagram back. Any datagram counts as a response, including a zero-length
@@ -575,6 +577,11 @@ func probeUDP(conn net.Conn, payload []byte, timeout time.Duration) (bool, error
 	}
 	var reply [udpProbeReadSize]byte
 	if _, err := conn.Read(reply[:]); err != nil {
+		// A reply bigger than the buffer is still a reply: windows reports it
+		// as a message-too-long error, and unix truncates without one.
+		if isMessageTooLong(err) {
+			return true, nil
+		}
 		// A port that stays silent is a negative result, not a failure: the
 		// read simply timed out. On a connected UDP socket an ICMP
 		// port-unreachable surfaces as a refusal, which also means the port

@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"bytes"
 	"net"
 	"testing"
 	"time"
@@ -111,4 +112,18 @@ func TestConnectPortUDPProbesDirectlyWithProxySet(t *testing.T) {
 	open, err := s.ConnectPort("127.0.0.1", "", p, udpConnectTestTimeout)
 	require.NoError(t, err)
 	require.True(t, open, "a UDP port was reported closed because the probe went through the proxy")
+}
+
+// A reply larger than the read buffer is still a reply: windows reports it as a
+// message-too-long error and unix truncates it without one. Either way the port
+// answered.
+func TestConnectPortUDPAcceptsOversizedReply(t *testing.T) {
+	udpPort := udpResponder(t, bytes.Repeat([]byte("x"), udpProbeReadSize*2))
+
+	s := &Scanner{timeout: udpConnectTestTimeout}
+	p := &port.Port{Port: udpPort, Protocol: protocol.UDP}
+
+	open, err := s.ConnectPort("127.0.0.1", "", p, udpConnectTestTimeout)
+	require.NoError(t, err)
+	require.True(t, open)
 }
