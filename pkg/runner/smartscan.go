@@ -17,7 +17,6 @@ import (
 	"github.com/projectdiscovery/naabu/v2/pkg/prediction"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
 	"github.com/projectdiscovery/naabu/v2/pkg/result"
-	"github.com/projectdiscovery/naabu/v2/pkg/scan"
 )
 
 // runPredictiveScan replaces the Blackrock scan loop with a priority-queue
@@ -182,100 +181,37 @@ func (r *Runner) scanSinglePortOnTargets(ctx context.Context, targets []*net.IPN
 
 		ipIndex := b.Shuffle(i)
 
-		// fast IPv4 path: uint32 arithmetic, no big.Int
+		// the fast sender takes IPv4 only: uint32 arithmetic, no big.Int
+		var (
+			dstIP  [4]byte
+			srcSum uint32
+			isV4   bool
+			ip     string
+		)
 		if useFastPath {
-			dstIP, ip, srcSum, isV4 := tgtIdx.pickIPv4(ipIndex)
-			if !isV4 {
-				// IPv6: fall back to standard path for this target.
-				ipStr := r.PickIP(targets, ipIndex)
-				if ipStr == "" {
-					continue
-				}
-				// Same budget as the IPv4 fast path. A separate limiter would
-				// let a mixed target set send about twice the configured rate.
-				if !pace.wait(ctx) {
-					return
-				}
-				r.scanner.EnqueueTCP(ipStr, scan.Syn, p)
-				if r.options.EnableProgressBar {
-					r.stats.IncrementCounter("packets", 1)
-				}
-				continue
-			}
+			dstIP, ip, srcSum, isV4 = tgtIdx.pickIPv4(ipIndex)
+		}
+		if ip == "" {
+			ip = r.PickIP(targets, ipIndex)
+		}
+		if ip == "" || r.skipHost(ip) {
+			continue
+		}
 
-			if r.isExcluded(ip) {
-				continue
-			}
-			if r.scanner.ScanResults.HasSkipped(ip) {
-				continue
-			}
-			if r.options.PortThreshold > 0 && r.scanner.ScanResults.GetPortCount(ip) >= r.options.PortThreshold {
-				hosts, _ := r.scanner.IPRanger.GetHostsByIP(ip)
-				gologger.Info().Msgf("Skipping %s %v, Threshold reached \n", ip, hosts)
-				r.scanner.ScanResults.AddSkipped(ip)
-				continue
-			}
-			if r.scanner.ScanResults.IPHasPort(ip, p) {
-				continue
-			}
-			if !r.canIScanIfCDN(ip, p) {
-				continue
-			}
-
-			if !pace.wait(ctx) {
+		switch {
+		case useFastPath && isV4:
+			if !r.sendFastSYN(ctx, sender, pace, dstIP, srcSum, ip, p) {
 				return
 			}
-			if err := sender.send(dstIP, srcSum, uint16(p.Port)); err != nil {
-				if isCongestion(err) {
-					pace.onCongestion()
-				}
-				gologger.Debug().Msgf("fast send error %s:%d: %s\n", ip, p.Port, err)
+		case shouldUseRawPackets:
+			// IPv6 and UDP go through the scanner, on the fast sender's pacer
+			// when there is one, so a mixed target set keeps one -rate budget.
+			r.enumerateRaw(ctx, ip, p, rawWait(pace, r.takeLimiter))
+			// a cancelled wait sends nothing; stop before counting it
+			if ctx.Err() != nil {
+				return
 			}
-			if r.options.EnableProgressBar {
-				r.stats.IncrementCounter("packets", 1)
-			}
-			continue
-		}
-
-		// standard path (CONNECT scan, UDP, no fast sender)
-		ip := r.PickIP(targets, ipIndex)
-		if ip == "" {
-			continue
-		}
-		if r.isExcluded(ip) {
-			continue
-		}
-		if r.scanner.ScanResults.HasSkipped(ip) {
-			continue
-		}
-		if r.options.PortThreshold > 0 && r.scanner.ScanResults.GetPortCount(ip) >= r.options.PortThreshold {
-			hosts, _ := r.scanner.IPRanger.GetHostsByIP(ip)
-			gologger.Info().Msgf("Skipping %s %v, Threshold reached \n", ip, hosts)
-			r.scanner.ScanResults.AddSkipped(ip)
-			continue
-		}
-
-		if shouldUseRawPackets {
-			if r.scanner.ScanResults.IPHasPort(ip, p) {
-				continue
-			}
-			if !r.canIScanIfCDN(ip, p) {
-				continue
-			}
-			r.limiter.Take()
-			switch p.Protocol {
-			case protocol.TCP:
-				r.scanner.EnqueueTCP(ip, scan.Syn, p)
-			case protocol.UDP:
-				r.scanner.EnqueueUDP(ip, p)
-			}
-		} else {
-			if r.scanner.ScanResults.IPHasPort(ip, p) {
-				continue
-			}
-			if !r.canIScanIfCDN(ip, p) {
-				continue
-			}
+		default:
 			r.wgscan.Add()
 			go r.handleHostPort(ctx, ip, payload, p)
 		}

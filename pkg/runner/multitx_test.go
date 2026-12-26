@@ -1,10 +1,29 @@
 package runner
 
 import (
+	"context"
 	"testing"
 
+	"github.com/projectdiscovery/blackrock"
+	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/stretchr/testify/require"
 )
+
+func TestFastTxProbesOnlyIPv6AddressesNotExcluded(t *testing.T) {
+	r := newProbeRunner(t, &Options{ExcludeIps: "2001:db8::/127"})
+	r.scanner.Ports = []*port.Port{portHTTP}
+	targets := parseTargets(t, "2001:db8::/126")
+	probes := recordProbes(r)
+
+	const count = 4
+	b := blackrock.New(count, 1)
+	for index := int64(0); index < count; index++ {
+		r.fastScanIndex(context.Background(), b, index, 0, []int{0}, targets, buildTargetIndex(targets),
+			&SYNSender{}, newPacer(0), "", true)
+	}
+
+	require.ElementsMatch(t, []string{"[2001:db8::2]:80", "[2001:db8::3]:80"}, *probes)
+}
 
 // TestForEachWorkerIndexCoversSpaceOnce verifies the strided worker partition
 // visits every index in [0,rng) exactly once across all workers.
