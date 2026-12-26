@@ -359,3 +359,36 @@ func TestProbeWaitDuration(t *testing.T) {
 		t.Errorf("expected default 5s, got %v", d)
 	}
 }
+
+func TestSubstituteGroupsNoReexpansion(t *testing.T) {
+	got := substituteGroups("$1 ($2) $9", []string{"full", "OpenSSH", "build-$1"})
+	want := "OpenSSH (build-$1) $9"
+	if got != want {
+		t.Errorf("substituteGroups() = %q, want %q", got, want)
+	}
+}
+
+func TestExtractRegexLiteralPrefixOctalEscape(t *testing.T) {
+	input := `
+Probe TCP NULL q||
+match octal m|^\012foo| p/Octal/
+match nulhex m|^\0\x06bar| p/NulHex/
+`
+	db, err := ParseProbes(strings.NewReader(input))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	octal := db.Probes[0].Matches[0]
+	resp := []byte{0x0a, 'f', 'o', 'o'}
+	if !octal.prefixMatches(bytesToLatin1(resp)) {
+		t.Errorf("prefixMatches rejected valid octal-prefixed response %v (prefix=%q)", resp, octal.literalPrefix)
+	}
+	if FindSubmatch(octal.Pattern, resp) == nil {
+		t.Errorf("expected regex match for octal-prefixed response %v", resp)
+	}
+
+	prefix, anchored := extractRegexLiteralPrefix(`^\0\x06bar`)
+	if !anchored || string(prefix) != "\x00\x06bar" {
+		t.Errorf("extractRegexLiteralPrefix(^\\0\\x06bar) = (%v, %v), want ([0 6 'b' 'a' 'r'], true)", prefix, anchored)
+	}
+}
