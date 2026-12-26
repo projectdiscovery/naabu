@@ -3,6 +3,7 @@ package runner
 import (
 	"net"
 	"testing"
+	"time"
 
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
@@ -112,4 +113,38 @@ func TestConnectVerificationKeepsClosedPorts(t *testing.T) {
 	closed := scanner.ScanResults.GetClosedPorts()
 	require.Len(t, closed["127.0.0.1"], 1, "-verify must not drop the closed ports of a host")
 	require.Len(t, closed["127.0.0.2"], 1, "-verify must keep hosts that only had closed ports")
+}
+
+func TestConnectVerificationPacesEachPort(t *testing.T) {
+	scanner, err := scan.NewScanner(&scan.Options{})
+	require.NoError(t, err)
+
+	var ports []*port.Port
+	for i := 0; i < 3; i++ {
+		ln, listenErr := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, listenErr)
+		defer func() { _ = ln.Close() }()
+		go func(l net.Listener) {
+			for {
+				conn, acceptErr := l.Accept()
+				if acceptErr != nil {
+					return
+				}
+				_ = conn.Close()
+			}
+		}(ln)
+		p := &port.Port{Port: ln.Addr().(*net.TCPAddr).Port, Protocol: protocol.TCP}
+		ports = append(ports, p)
+		scanner.ScanResults.AddPort("127.0.0.1", p)
+	}
+
+	r := &Runner{scanner: scanner, options: &Options{Rate: 2}}
+	start := time.Now()
+	r.ConnectVerification()
+	elapsed := time.Since(start)
+	// A rate of 2 allows two of the three port dials at once and paces the
+	// third to the next second.
+	require.GreaterOrEqual(t, elapsed, 500*time.Millisecond,
+		"verification did not pace each port against -rate")
+	require.Equal(t, len(ports), scanner.ScanResults.GetPortCount("127.0.0.1"))
 }

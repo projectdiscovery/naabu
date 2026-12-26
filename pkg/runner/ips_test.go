@@ -4,6 +4,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -34,6 +35,29 @@ func TestParseExcludedIps(t *testing.T) {
 			log.Printf("could not remove test file: %s\n", err)
 		}
 	}()
+}
+
+func TestParseExcludedIpsTargetForms(t *testing.T) {
+	r, err := NewRunner(&Options{})
+	require.Nil(t, err)
+
+	actual, err := r.parseExcludedIps(&Options{
+		ExcludeIps: "http://7.7.7.7/path, https://8.8.8.8:8443,9.9.9.9:80,[2001:db8::1],[2001:db8::2]:443",
+	})
+	require.Nil(t, err)
+	require.Equal(t, []string{"7.7.7.7", "8.8.8.8", "9.9.9.9", "2001:db8::1", "2001:db8::2"}, actual)
+}
+
+func TestParseExcludedIpsSkipsBlankEntries(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "exclude.txt")
+	require.NoError(t, os.WriteFile(file, []byte("1.1.1.1\n\n10.0.0.0/8\n  \n"), 0o600))
+
+	r, err := NewRunner(&Options{})
+	require.NoError(t, err)
+
+	actual, err := r.parseExcludedIps(&Options{ExcludeIps: "7.7.7.7, 8.8.8.8,", ExcludeIpsFile: file})
+	require.NoError(t, err)
+	require.Equal(t, []string{"7.7.7.7", "8.8.8.8", "1.1.1.1", "10.0.0.0/8"}, actual)
 }
 
 func TestIsExcluded(t *testing.T) {

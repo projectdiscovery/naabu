@@ -285,13 +285,13 @@ func ParseOptions() *Options {
 		// Deprecated: use WithHostDiscovery instead
 		flagSet.BoolVarP(&options.SkipHostDiscovery, "skip-host-discovery", "Pn", false, "Skip Host discovery"),
 		flagSet.BoolVarP(&options.WithHostDiscovery, "with-host-discovery", "wn", false, "Enable Host discovery"),
-		flagSet.StringSliceVarP(&options.TcpSynPingProbes, "probe-tcp-syn", "ps", nil, "TCP SYN Ping (host discovery needs to be enabled)", goflags.StringSliceOptions),
-		flagSet.StringSliceVarP(&options.TcpAckPingProbes, "probe-tcp-ack", "pa", nil, "TCP ACK Ping (host discovery needs to be enabled)", goflags.StringSliceOptions),
-		flagSet.BoolVarP(&options.IcmpEchoRequestProbe, "probe-icmp-echo", "pe", false, "ICMP echo request Ping (host discovery needs to be enabled)"),
-		flagSet.BoolVarP(&options.IcmpTimestampRequestProbe, "probe-icmp-timestamp", "pp", false, "ICMP timestamp request Ping (host discovery needs to be enabled)"),
-		flagSet.BoolVarP(&options.IcmpAddressMaskRequestProbe, "probe-icmp-address-mask", "pm", false, "ICMP address mask request Ping (host discovery needs to be enabled)"),
-		flagSet.BoolVarP(&options.ArpPing, "arp-ping", "arp", false, "ARP ping (host discovery needs to be enabled)"),
-		flagSet.BoolVarP(&options.IPv6NeighborDiscoveryPing, "nd-ping", "nd", false, "IPv6 Neighbor Discovery (host discovery needs to be enabled)"),
+		flagSet.StringSliceVarP(&options.TcpSynPingProbes, "probe-tcp-syn", "ps", nil, "TCP SYN Ping (enables host discovery)", goflags.StringSliceOptions),
+		flagSet.StringSliceVarP(&options.TcpAckPingProbes, "probe-tcp-ack", "pa", nil, "TCP ACK Ping (enables host discovery)", goflags.StringSliceOptions),
+		flagSet.BoolVarP(&options.IcmpEchoRequestProbe, "probe-icmp-echo", "pe", false, "ICMP echo request Ping (enables host discovery)"),
+		flagSet.BoolVarP(&options.IcmpTimestampRequestProbe, "probe-icmp-timestamp", "pp", false, "ICMP timestamp request Ping (enables host discovery)"),
+		flagSet.BoolVarP(&options.IcmpAddressMaskRequestProbe, "probe-icmp-address-mask", "pm", false, "ICMP address mask request Ping (enables host discovery)"),
+		flagSet.BoolVarP(&options.ArpPing, "arp-ping", "arp", false, "ARP ping (enables host discovery)"),
+		flagSet.BoolVarP(&options.IPv6NeighborDiscoveryPing, "nd-ping", "nd", false, "IPv6 Neighbor Discovery (enables host discovery)"),
 		flagSet.BoolVar(&options.ReversePTR, "rev-ptr", false, "Reverse PTR lookup for input ips"),
 		// The following flags are left as placeholder
 		// flagSet.StringSliceVarP(&options.IpProtocolPingProbes, "probe-ip-protocol", "po", []string{}, "IP Protocol Ping"),
@@ -370,6 +370,27 @@ func ParseOptions() *Options {
 		}
 	}
 
+	targets, err := positionalTargets(flagSet.CommandLine.Args())
+	if err != nil {
+		gologger.Fatal().Msgf("%s\n", err)
+	}
+	if len(targets) > 0 {
+		hostFlagSet := false
+		flagSet.CommandLine.Visit(func(f *flag.Flag) {
+			if f.Name == "host" {
+				hostFlagSet = true
+			}
+		})
+		if !hostFlagSet {
+			options.Host = nil
+		}
+	}
+	for _, target := range targets {
+		if err := options.Host.Set(target); err != nil {
+			gologger.Fatal().Msgf("%s\n", err)
+		}
+	}
+
 	if options.PdcpAuthCredFile != "" {
 		pdcpauth.PDCPCredFile = options.PdcpAuthCredFile
 		pdcpauth.PDCPDir = filepath.Dir(pdcpauth.PDCPCredFile)
@@ -398,8 +419,7 @@ func ParseOptions() *Options {
 		options.DisableStdout = true
 	}
 
-	// Check if stdin pipe was given
-	options.Stdin = !options.DisableStdin && fileutil.HasStdin()
+	options.Stdin = options.readsStdin(fileutil.HasStdin())
 
 	options.ResumeCfg = NewResumeCfg()
 	if options.ShouldLoadResume() {
@@ -461,12 +481,24 @@ func ParseOptions() *Options {
 
 	// Validate the options passed by the user and if any
 	// invalid options have been used, exit.
-	err := options.ValidateOptions()
+	err = options.ValidateOptions()
 	if err != nil {
 		gologger.Fatal().Msgf("Program exiting: %s\n", err)
 	}
 
 	return options
+}
+
+// positionalTargets returns the targets given as arguments. Flag parsing stops
+// at the first target, so a flag after it would silently become a target while
+// the flag itself is ignored.
+func positionalTargets(args []string) ([]string, error) {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			return nil, fmt.Errorf("flag %s given after a target: put flags before targets", arg)
+		}
+	}
+	return args, nil
 }
 
 // ShouldLoadResume resume file
@@ -489,6 +521,12 @@ func (options *Options) shouldUseRawPackets() bool {
 	return isOSSupported() && privileges.IsPrivileged && options.ScanType == SynScan && scan.PkgRouter != nil
 }
 
+// hasPortList reports whether the user chose the ports to scan with -p, -pf or
+// -tp. The port of a host:port target is scanned only when this is not the case.
+func (options *Options) hasPortList() bool {
+	return options.Ports != "" || len(options.PortsFile) > 0 || options.TopPorts != ""
+}
+
 // hasUDPPorts reports whether the user's port specification includes at least
 // one UDP port (i.e. a segment starting with "u:"). This is used at validation
 // time, before ParsePorts has expanded the port list, so we inspect the raw
@@ -506,6 +544,13 @@ func (options *Options) hasUDPPorts() bool {
 		}
 	}
 	return false
+}
+
+// readsStdin reports whether targets are read from stdin. As in httpx, stdin
+// is read only when no other input is given: an idle stdin pipe (cron, CI, a
+// parent process) would otherwise hold the scan for -irt and then abort it.
+func (options *Options) readsStdin(hasStdin bool) bool {
+	return !options.DisableStdin && len(options.Host) == 0 && options.HostsFile == "" && hasStdin
 }
 
 func (options *Options) ShouldScanIPv4() bool {

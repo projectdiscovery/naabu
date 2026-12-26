@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -167,15 +168,14 @@ func NewScanner(options *Options) (*Scanner, error) {
 		return nil, err
 	}
 
-	var nPolicyOptions *networkpolicy.Options
+	var nPolicyOptions networkpolicy.Options
 	if options.NetworkPolicyOptions != nil {
-		nPolicyOptions = options.NetworkPolicyOptions
-	} else {
-		nPolicyOptions = &networkpolicy.Options{}
+		nPolicyOptions = *options.NetworkPolicyOptions
 	}
-
-	nPolicyOptions.DenyList = append(nPolicyOptions.DenyList, options.ExcludedIps...)
-	nPolicy, err := networkpolicy.New(*nPolicyOptions)
+	// a new slice: appending to the caller's deny list would carry ExcludedIps
+	// into every scanner built later from the same NetworkPolicyOptions
+	nPolicyOptions.DenyList = slices.Concat(nPolicyOptions.DenyList, options.ExcludedIps)
+	nPolicy, err := networkpolicy.New(nPolicyOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func NewScanner(options *Options) (*Scanner, error) {
 	}
 
 	if options.Proxy != "" {
-		proxyAddr, urlAuth := proxyAddress(options.Proxy)
+		proxyAddr, urlAuth := ProxyAddress(options.Proxy)
 		if auth == nil {
 			auth = urlAuth
 		}
@@ -241,14 +241,14 @@ func NewScanner(options *Options) (*Scanner, error) {
 	return scanner, err
 }
 
-// proxyAddress extracts the host:port that proxy.SOCKS5 dials from the -proxy
+// ProxyAddress extracts the host:port that proxy.SOCKS5 dials from the -proxy
 // value. The DNS-over-SOCKS5 and -sV dialers both take a URL and add the scheme
 // when it is missing, so "socks5://host:port" is a supported way to pass a
 // proxy; proxy.SOCKS5 itself only accepts host:port and rejected the URL form
 // in every dial ("too many colons in address"), which the connect scan reported
 // as a closed port. Values that are not a socks5 URL are returned unchanged.
 // Credentials embedded in the URL are used when -proxy-auth is not set.
-func proxyAddress(value string) (string, *proxy.Auth) {
+func ProxyAddress(value string) (string, *proxy.Auth) {
 	u, err := url.Parse(value)
 	if err != nil || u.Host == "" || (u.Scheme != "socks5" && u.Scheme != "socks5h") {
 		return value, nil
@@ -516,32 +516,40 @@ func localAddrFor(lh *ListenHandler, host string, proto protocol.Protocol) net.A
 	return &net.TCPAddr{IP: src}
 }
 
+// dialTarget opens a connection to the target port over the transport the
+// connect scan uses: the configured SOCKS5 proxy when one is set, otherwise a
+// dialer bound to the configured source ip. When fallbackUnbound is set and a
+// direct dial cannot bind the source address, it retries without the source
+// binding, as verification always did before. Every probe of a target - the
+// scan itself and the -verify re-check - has to go through it, otherwise a
+// probe silently takes a different egress path than the scan.
+func (s *Scanner) dialTarget(host string, p *port.Port, timeout time.Duration, fallbackUnbound bool) (net.Conn, error) {
+	hostport := net.JoinHostPort(host, fmt.Sprint(p.Port))
+	if s.proxyDialer == nil {
+		dialer := net.Dialer{Timeout: timeout}
+		dialer.LocalAddr = localAddrFor(s.ListenHandler, host, p.Protocol)
+		conn, err := dialer.Dial(p.Protocol.String(), hostport)
+		if fallbackUnbound && err != nil && dialer.LocalAddr != nil && isAddrNotAvailable(err) {
+			// A SYN scan may use a source address this host does not own. Fall
+			// back to the unbound dial verification used before so the port is
+			// not dropped.
+			dialer.LocalAddr = nil
+			return dialer.Dial(p.Protocol.String(), hostport)
+		}
+		return conn, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limits.TimeoutWithProxy(timeout))
+	defer cancel()
+	proxyDialer, ok := s.proxyDialer.(proxy.ContextDialer)
+	if !ok {
+		return nil, errors.New("invalid proxy dialer")
+	}
+	return proxyDialer.DialContext(ctx, p.Protocol.String(), hostport)
+}
+
 // ConnectPort a single host and port
 func (s *Scanner) ConnectPort(host, payload string, p *port.Port, timeout time.Duration) (bool, error) {
-	hostport := net.JoinHostPort(host, fmt.Sprint(p.Port))
-	var (
-		err  error
-		conn net.Conn
-	)
-	if s.proxyDialer != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), limits.TimeoutWithProxy(timeout))
-		defer cancel()
-		proxyDialer, ok := s.proxyDialer.(proxy.ContextDialer)
-		if !ok {
-			return false, errors.New("invalid proxy dialer")
-		}
-		conn, err = proxyDialer.DialContext(ctx, p.Protocol.String(), hostport)
-		if err != nil {
-			s.countLocalFailure(err)
-			return false, err
-		}
-	} else {
-		netDialer := net.Dialer{
-			Timeout: timeout,
-		}
-		netDialer.LocalAddr = localAddrFor(s.ListenHandler, host, p.Protocol)
-		conn, err = netDialer.Dial(p.Protocol.String(), hostport)
-	}
+	conn, err := s.dialTarget(host, p, timeout, false)
 	if err != nil {
 		s.countLocalFailure(err)
 		return false, err

@@ -1,9 +1,13 @@
 package runner
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/Ullaakut/nmap/v3"
+	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/gologger/levels"
+	"github.com/projectdiscovery/gologger/writer"
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
 	"github.com/projectdiscovery/naabu/v2/pkg/result"
@@ -119,4 +123,30 @@ func TestIntegrateNmapResultsPersistsOS(t *testing.T) {
 	require.Len(t, got[0].Ports, 1)
 	require.NotNil(t, got[0].Ports[0].Service)
 	assert.Equal(t, "ssh", got[0].Ports[0].Service.Name)
+}
+
+func TestIntegrateNmapResultsHonorsDisableStdout(t *testing.T) {
+	t.Cleanup(func() {
+		gologger.DefaultLogger.SetWriter(writer.NewCLI())
+		gologger.DefaultLogger.SetMaxLevel(levels.LevelInfo)
+	})
+	for _, disable := range []bool{false, true} {
+		var r Runner
+		r.options = &Options{DisableStdout: disable}
+		r.scanner = &scan.Scanner{ScanResults: result.NewResult()}
+		buf := &bytes.Buffer{}
+		gologger.DefaultLogger.SetWriter(captureWriter{buf: buf})
+		gologger.DefaultLogger.SetMaxLevel(levels.LevelSilent)
+
+		r.integrateNmapResults(&nmap.Run{Hosts: []nmap.Host{{
+			Addresses: []nmap.Address{{Addr: "192.0.2.10"}},
+			Ports:     []nmap.Port{{ID: 80, Protocol: "tcp", State: nmap.State{State: "open"}, Service: nmap.Service{Name: "http"}}},
+		}}})
+
+		if disable {
+			assert.Empty(t, buf.String(), "-oX - / -oG - stdout must carry only the nmap document")
+		} else {
+			assert.Contains(t, buf.String(), "80/tcp (http)")
+		}
+	}
 }

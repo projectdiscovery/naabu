@@ -46,3 +46,32 @@ func TestConnectPortWithSourceIP(t *testing.T) {
 		t.Fatalf("ipv6 target with an ipv4 source ip: open=%v err=%v", open, err)
 	}
 }
+
+// A SYN scan can use a source address this host does not own. Verification
+// used to dial directly without binding that source, and must keep working.
+func TestConnectVerifyWithNonLocalSourceIP(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	go func() {
+		for {
+			conn, acceptErr := l.Accept()
+			if acceptErr != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+
+	s := &Scanner{
+		timeout:       time.Second,
+		ListenHandler: &ListenHandler{SourceIp4: net.ParseIP("192.0.2.123")},
+	}
+	ports := []*port.Port{{Port: l.Addr().(*net.TCPAddr).Port, Protocol: protocol.TCP}}
+	verified := s.ConnectVerify("127.0.0.1", ports)
+	if len(verified) != len(ports) {
+		t.Fatalf("a port was dropped when the source ip is not local: got %v", verified)
+	}
+}

@@ -15,3 +15,7 @@ func isPlatformExhaustion(err error) bool {
 	return errors.Is(err, windows.WSAEADDRNOTAVAIL) || errors.Is(err, windows.WSAEMFILE) ||
 		errors.Is(err, windows.WSAENOBUFS)
 }
+
+func isPlatformAddrNotAvailable(err error) bool {
+	return errors.Is(err, windows.WSAEADDRNOTAVAIL)
+}
