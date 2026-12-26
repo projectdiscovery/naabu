@@ -11,6 +11,7 @@ import (
 	"github.com/projectdiscovery/gologger/writer"
 	"github.com/projectdiscovery/ipranger"
 	"github.com/projectdiscovery/naabu/v2/pkg/scan"
+	"github.com/projectdiscovery/networkpolicy"
 	"github.com/stretchr/testify/require"
 )
 
@@ -274,4 +275,18 @@ func TestAddTargetExcludedIPNamesHost(t *testing.T) {
 	require.False(t, r.scanner.IPRanger.Contains("127.0.0.1"))
 	require.Contains(t, buf.String(), "Skipping host 127.0.0.1 as it was excluded")
 	require.NotContains(t, buf.String(), "invalid host")
+}
+
+func TestAddTargetIgnoresExclusionsOfRunnerSharingNetworkPolicy(t *testing.T) {
+	sharedPolicy := &networkpolicy.Options{}
+	earlier, err := NewRunner(&Options{ExcludeIps: "192.0.2.10", NetworkPolicyOptions: sharedPolicy})
+	require.NoError(t, err)
+	defer earlier.Close() //nolint:errcheck
+
+	r, err := NewRunner(&Options{NetworkPolicyOptions: sharedPolicy})
+	require.NoError(t, err)
+	defer r.Close() //nolint:errcheck
+
+	require.NoError(t, r.AddTarget("192.0.2.10"))
+	require.True(t, r.scanner.IPRanger.Contains("192.0.2.10"))
 }

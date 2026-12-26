@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -167,15 +168,14 @@ func NewScanner(options *Options) (*Scanner, error) {
 		return nil, err
 	}
 
-	var nPolicyOptions *networkpolicy.Options
+	var nPolicyOptions networkpolicy.Options
 	if options.NetworkPolicyOptions != nil {
-		nPolicyOptions = options.NetworkPolicyOptions
-	} else {
-		nPolicyOptions = &networkpolicy.Options{}
+		nPolicyOptions = *options.NetworkPolicyOptions
 	}
-
-	nPolicyOptions.DenyList = append(nPolicyOptions.DenyList, options.ExcludedIps...)
-	nPolicy, err := networkpolicy.New(*nPolicyOptions)
+	// a new slice: appending to the caller's deny list would carry ExcludedIps
+	// into every scanner built later from the same NetworkPolicyOptions
+	nPolicyOptions.DenyList = slices.Concat(nPolicyOptions.DenyList, options.ExcludedIps)
+	nPolicy, err := networkpolicy.New(nPolicyOptions)
 	if err != nil {
 		return nil, err
 	}
