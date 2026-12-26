@@ -1011,7 +1011,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 							ip = r.PickIP(targets, ipIndex)
 						}
 
-						if r.isExcluded(ip) {
+						if r.skipHost(ip) {
 							continue
 						}
 
@@ -1030,33 +1030,11 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 						r.options.ResumeCfg.Index = index
 						r.options.ResumeCfg.Unlock()
 
-						if r.scanner.ScanResults.HasSkipped(ip) {
-							continue
-						}
-						if r.options.PortThreshold > 0 && r.scanner.ScanResults.GetPortCount(ip) >= r.options.PortThreshold {
-							hosts, _ := r.scanner.IPRanger.GetHostsByIP(ip)
-							gologger.Info().Msgf("Skipping %s %v, Threshold reached \n", ip, hosts)
-							r.scanner.ScanResults.AddSkipped(ip)
-							continue
-						}
-
 						if shouldUseRawPackets {
 							if synSender != nil && isV4 && port.Protocol == protocol.TCP {
-								if r.scanner.ScanResults.IPHasPort(ip, port) {
-									continue
-								}
-								if !r.canIScanIfCDN(ip, port) {
-									continue
-								}
-								if !synPacer.wait(ctx) {
+								if !r.sendFastSYN(ctx, synSender, synPacer, dstIP4, srcSum, ip, port) {
 									scanCancelled = true
 									break
-								}
-								if err := synSender.send(dstIP4, srcSum, uint16(port.Port)); err != nil {
-									if isCongestion(err) {
-										synPacer.onCongestion()
-									}
-									gologger.Debug().Msgf("fast send error %s:%d: %s\n", ip, port.Port, err)
 								}
 							} else {
 								r.enumerateRaw(ctx, ip, port, rawWait(synPacer, r.takeLimiter))
@@ -1368,16 +1346,9 @@ func (r *Runner) enumerateRaw(ctx context.Context, ip string, p *port.Port, wait
 	case <-ctx.Done():
 		return
 	default:
-		// performs cdn/waf scan exclusions checks
-		if !r.canIScanIfCDN(ip, p) {
-			gologger.Debug().Msgf("Skipping cdn target: %s:%d\n", ip, p.Port)
+		if r.skipPort(ip, p) {
 			return
 		}
-
-		if r.scanner.ScanResults.IPHasPort(ip, p) {
-			return
-		}
-
 		if !wait(ctx) {
 			return
 		}
@@ -1465,13 +1436,7 @@ func (r *Runner) handleHostPort(ctx context.Context, host, payload string, p *po
 	case <-ctx.Done():
 		return
 	default:
-		// performs cdn scan exclusions checks
-		if !r.canIScanIfCDN(host, p) {
-			gologger.Debug().Msgf("Skipping cdn target: %s:%d\n", host, p.Port)
-			return
-		}
-
-		if r.scanner.ScanResults.IPHasPort(host, p) {
+		if r.skipPort(host, p) {
 			return
 		}
 
