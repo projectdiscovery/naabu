@@ -328,6 +328,20 @@ func TestDiscoveryOnlyRejectsProxy(t *testing.T) {
 	}
 }
 
+func TestNmapCLIRejectsProxy(t *testing.T) {
+	opts := Options{
+		Host:     []string{"192.168.1.1"},
+		Rate:     1000,
+		DnsOrder: "l",
+		ScanType: ConnectScan,
+		NmapCLI:  "nmap -sT -Pn -n",
+		Proxy:    "127.0.0.1:1080",
+	}
+	err := opts.ValidateOptions()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "-nmap-cli can't be used with a proxy")
+}
+
 func TestResolversSkipEmptyItems(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "resolvers.txt")
 	require.NoError(t, os.WriteFile(file, []byte("\n 1.1.1.1 \n\n8.8.8.8:53\n  \n"), 0o600))
