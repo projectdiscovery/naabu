@@ -117,6 +117,11 @@ type Runner struct {
 	// injection path (-uP). It is nil until one of those features
 	// triggers a successful load.
 	probeDB *fingerprint.ProbeDB
+
+	// enqueueRaw queues one raw port probe, enqueueOnScanner outside tests.
+	// Tests replace it to see which probes a scan loop sends without raw
+	// sockets.
+	enqueueRaw func(ip string, p *port.Port)
 }
 
 type Target struct {
@@ -164,6 +169,7 @@ func NewRunner(options *Options) (*Runner, error) {
 	runner := &Runner{
 		options: options,
 	}
+	runner.enqueueRaw = runner.enqueueOnScanner
 
 	dnsOptions := dnsx.DefaultOptions
 	dnsOptions.MaxRetries = runner.options.Retries
@@ -1375,13 +1381,65 @@ func (r *Runner) enumerateRaw(ctx context.Context, ip string, p *port.Port, wait
 		if !wait(ctx) {
 			return
 		}
-		switch p.Protocol {
-		case protocol.TCP:
-			r.scanner.EnqueueTCP(ip, scan.Syn, p)
-		case protocol.UDP:
-			r.scanner.EnqueueUDP(ip, p)
-		}
+		r.enqueueRaw(ip, p)
 	}
+}
+
+// enqueueOnScanner queues one raw port probe on the scanner's send queue.
+func (r *Runner) enqueueOnScanner(ip string, p *port.Port) {
+	switch p.Protocol {
+	case protocol.TCP:
+		r.scanner.EnqueueTCP(ip, scan.Syn, p)
+	case protocol.UDP:
+		r.scanner.EnqueueUDP(ip, p)
+	}
+}
+
+// sendFastSYN sends one SYN through the fast IPv4 sender on the pacer's
+// budget, unless the port needs no probe. It returns false once ctx ends.
+func (r *Runner) sendFastSYN(ctx context.Context, sender *SYNSender, pace *pacer, dst [4]byte, srcSum uint32, ip string, p *port.Port) bool {
+	if r.skipPort(ip, p) {
+		return true
+	}
+	if !pace.wait(ctx) {
+		return false
+	}
+	if err := sender.send(dst, srcSum, uint16(p.Port)); err != nil {
+		if isCongestion(err) {
+			pace.onCongestion()
+		}
+		gologger.Debug().Msgf("fast send error %s:%d: %s\n", ip, p.Port, err)
+	}
+	return true
+}
+
+// skipHost reports whether ip gets no more probes: it is excluded, or it has
+// reached -port-threshold. A host that reaches the threshold is logged and
+// marked skipped here, so later calls stop at HasSkipped.
+func (r *Runner) skipHost(ip string) bool {
+	if r.isExcluded(ip) || r.scanner.ScanResults.HasSkipped(ip) {
+		return true
+	}
+	if r.options.PortThreshold > 0 && r.scanner.ScanResults.GetPortCount(ip) >= r.options.PortThreshold {
+		hosts, _ := r.scanner.IPRanger.GetHostsByIP(ip)
+		gologger.Info().Msgf("Skipping %s %v, Threshold reached \n", ip, hosts)
+		r.scanner.ScanResults.AddSkipped(ip)
+		return true
+	}
+	return false
+}
+
+// skipPort reports whether p on ip needs no probe: it is already open, or
+// -exclude-cdn limits a CDN host to web ports.
+func (r *Runner) skipPort(ip string, p *port.Port) bool {
+	if r.scanner.ScanResults.IPHasPort(ip, p) {
+		return true
+	}
+	if !r.canIScanIfCDN(ip, p) {
+		gologger.Debug().Msgf("Skipping cdn target: %s:%d\n", ip, p.Port)
+		return true
+	}
+	return false
 }
 
 // check if an ip can be scanned in case CDN/WAF exclusions are enabled
