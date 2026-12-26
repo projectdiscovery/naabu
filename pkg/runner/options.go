@@ -472,6 +472,17 @@ func ParseOptions() *Options {
 	// when an explicit value coincides with the compile-time default.
 	setFlags := make(map[string]struct{})
 	flagSet.CommandLine.Visit(func(f *flag.Flag) { setFlags[f.Name] = struct{}{} })
+	// A knob supplied by the config file is merged straight into the flag value
+	// without going through the command line, so Visit cannot see it and the
+	// template used to overwrite it with the preset: a config that lowered -rate
+	// for a fragile target silently ran at the template's rate instead. Any of
+	// the knobs the template owns that no longer holds its registered default was
+	// set by the config file, so the template leaves it alone.
+	for _, name := range []string{"rate", "retries", "timeout", "warm-up-time", "c"} {
+		if registered := flagSet.CommandLine.Lookup(name); registered != nil && registered.Value.String() != registered.DefValue {
+			setFlags[name] = struct{}{}
+		}
+	}
 	options.applyTimingTemplate(setFlags)
 	if _, ok := setFlags["seed"]; ok {
 		options.SeedSet = true
