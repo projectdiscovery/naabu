@@ -143,7 +143,7 @@ func (r *Runner) AddTarget(target string) error {
 	target = normalizeTarget(target)
 	if !isURL && asn.IsASN(target) {
 		// Get CIDRs for ASN
-		cidrs, err := asn.GetCIDRsForASNNum(target)
+		cidrs, err := cidrsForASN(target)
 		if err != nil {
 			return err
 		}
