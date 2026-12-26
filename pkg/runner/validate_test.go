@@ -309,3 +309,17 @@ func TestDiscoveryOnlyRejectsProxy(t *testing.T) {
 		require.Contains(t, err.Error(), "host discovery (-sn) can't be used with a proxy")
 	}
 }
+
+func TestNmapCLIRejectsProxy(t *testing.T) {
+	opts := Options{
+		Host:     []string{"192.168.1.1"},
+		Rate:     1000,
+		DnsOrder: "l",
+		ScanType: ConnectScan,
+		NmapCLI:  "nmap -sT -Pn -n",
+		Proxy:    "127.0.0.1:1080",
+	}
+	err := opts.ValidateOptions()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "-nmap-cli can't be used with a proxy")
+}
