@@ -2,6 +2,7 @@ package runner
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -266,22 +267,49 @@ func TestServiceVersionValidation(t *testing.T) {
 	})
 }
 
-func TestDiscoveryProbesNeedHostDiscovery(t *testing.T) {
-	const msg = "discovery probes were provided but host discovery is disabled"
-	base := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l", IcmpEchoRequestProbe: true}
-	assert.EqualError(t, base.ValidateOptions(), msg)
+func TestNmapOutputToStdoutDisablesResultLines(t *testing.T) {
+	tests := []struct {
+		xml, grep string
+		want      bool
+	}{
+		{xml: "-", want: true},
+		{grep: "-", want: true},
+		{xml: "scan.xml", grep: "scan.gnmap", want: false},
+		{want: false},
+	}
+	for _, tc := range tests {
+		o := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l", XMLOutput: tc.xml, GrepOutput: tc.grep}
+		require.NoError(t, o.ValidateOptions())
+		assert.Equal(t, tc.want, o.DisableStdout, "-oX %q -oG %q", tc.xml, tc.grep)
+	}
+}
 
+func TestDiscoveryProbesEnableHostDiscovery(t *testing.T) {
 	origPriv := privileges.IsPrivileged
 	t.Cleanup(func() { privileges.IsPrivileged = origPriv })
 	privileges.IsPrivileged = true
 
-	only := base
-	only.OnlyHostDiscovery = true
-	require.NoError(t, only.ValidateOptions(), "-sn enables host discovery, so -sn -pe must pass")
+	probes := []Options{
+		{IcmpEchoRequestProbe: true},
+		{IcmpTimestampRequestProbe: true},
+		{IcmpAddressMaskRequestProbe: true},
+		{ArpPing: true},
+		{IPv6NeighborDiscoveryPing: true},
+		{TcpSynPingProbes: []string{"80"}},
+		{TcpAckPingProbes: []string{"443"}},
+	}
+	for _, o := range probes {
+		o.Host, o.Rate, o.DnsOrder = []string{"192.168.1.1"}, 1000, "l"
+		require.NoError(t, o.ValidateOptions())
+		assert.True(t, o.WithHostDiscovery, "a probe flag must turn on host discovery")
+	}
 
-	with := base
-	with.WithHostDiscovery = true
-	require.NoError(t, with.ValidateOptions())
+	only := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l", IcmpEchoRequestProbe: true, OnlyHostDiscovery: true}
+	require.NoError(t, only.ValidateOptions(), "-sn -pe must pass")
+
+	none := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l"}
+	require.NoError(t, none.ValidateOptions())
+	assert.False(t, none.WithHostDiscovery, "host discovery stays off without probes")
 }
 
 func TestDiscoveryOnlyRejectsProxy(t *testing.T) {
@@ -352,4 +380,29 @@ func TestValidateProxyOption(t *testing.T) {
 			require.NotContains(t, err.Error(), secret)
 		}
 	})
+}
+
+func TestNmapCLIRejectsProxy(t *testing.T) {
+	opts := Options{
+		Host:     []string{"192.168.1.1"},
+		Rate:     1000,
+		DnsOrder: "l",
+		ScanType: ConnectScan,
+		NmapCLI:  "nmap -sT -Pn -n",
+		Proxy:    "127.0.0.1:1080",
+	}
+	err := opts.ValidateOptions()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "-nmap-cli can't be used with a proxy")
+}
+
+func TestResolversSkipEmptyItems(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "resolvers.txt")
+	require.NoError(t, os.WriteFile(file, []byte("\n 1.1.1.1 \n\n8.8.8.8:53\n  \n"), 0o600))
+
+	for _, resolvers := range []string{file, ",1.1.1.1, ,8.8.8.8:53,"} {
+		o := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l", Resolvers: resolvers}
+		require.NoError(t, o.ValidateOptions())
+		assert.Equal(t, []string{"1.1.1.1", "8.8.8.8:53"}, o.baseResolvers, resolvers)
+	}
 }

@@ -2,7 +2,6 @@ package runner
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"net"
 	"net/url"
@@ -35,8 +34,19 @@ func (options *Options) ValidateOptions() error {
 	// Check if Host, list of domains, or stdin info was provided.
 	// If none was provided, then return. -dashboard-upload only uploads
 	// an existing results file, so it needs no input.
-	if options.AssetFileUpload == "" && options.Host == nil && options.HostsFile == "" && !options.Stdin && len(flag.Args()) == 0 {
+	if options.AssetFileUpload == "" && options.Host == nil && options.HostsFile == "" && !options.Stdin {
 		return errNoInputList
+	}
+
+	// -oX - and -oG - make stdout the nmap document, so the per-port lines
+	// would corrupt it.
+	if options.XMLOutput == "-" || options.GrepOutput == "-" {
+		options.DisableStdout = true
+	}
+
+	// As in nmap, a discovery probe asks for host discovery, so it turns it on.
+	if options.hasProbes() {
+		options.WithHostDiscovery = true
 	}
 
 	if (options.WithHostDiscovery || options.OnlyHostDiscovery) && options.ScanType != SynScan {
@@ -95,7 +105,7 @@ func (options *Options) ValidateOptions() error {
 	}
 
 	if fileutil.FileExists(options.Resolvers) {
-		for resolver, err := range fileutil.Lines(options.Resolvers) {
+		for resolver, err := range fileutil.Lines(options.Resolvers, fileutil.WithTrimSpace(), fileutil.WithSkipEmpty()) {
 			if err != nil {
 				return err
 			}
@@ -103,8 +113,17 @@ func (options *Options) ValidateOptions() error {
 		}
 	} else if options.Resolvers != "" {
 		for _, resolver := range strings.Split(options.Resolvers, ",") {
-			options.baseResolvers = append(options.baseResolvers, strings.TrimSpace(resolver))
+			if resolver = strings.TrimSpace(resolver); resolver != "" {
+				options.baseResolvers = append(options.baseResolvers, resolver)
+			}
 		}
+	}
+
+	if len(options.PassiveSources) > 0 {
+		if err := validatePassiveSources(options.PassiveSources); err != nil {
+			return err
+		}
+		options.Passive = true
 	}
 
 	// passive mode enables automatically stream
@@ -145,11 +164,6 @@ func (options *Options) ValidateOptions() error {
 	if len(options.IPVersion) > 0 && !sliceutil.ContainsItems([]string{scan.IPv4, scan.IPv6}, options.IPVersion) {
 		return errors.New("IP Version must be 4 and/or 6")
 	}
-	// Return error if any host discovery related option is provided but host discovery is disabled
-	if !options.WithHostDiscovery && !options.OnlyHostDiscovery && options.hasProbes() {
-		return errors.New("discovery probes were provided but host discovery is disabled")
-	}
-
 	// Host Discovery mode needs privileged access
 	if options.OnlyHostDiscovery && !privileges.IsPrivileged {
 		if osutil.IsWindows() {
@@ -162,6 +176,12 @@ func (options *Options) ValidateOptions() error {
 	// would go straight to the port scan. Refuse it rather than skip discovery.
 	if options.OnlyHostDiscovery && options.Proxy != "" {
 		return errors.New("host discovery (-sn) can't be used with a proxy")
+	}
+
+	// -nmap-cli invokes nmap as a separate process without routing it through
+	// -proxy, so nmap would connect to targets directly from the scanning host.
+	if options.NmapCLI != "" && options.Proxy != "" {
+		return errors.New("-nmap-cli can't be used with a proxy")
 	}
 
 	if options.Proxy != "" {

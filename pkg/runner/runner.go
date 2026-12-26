@@ -117,6 +117,11 @@ type Runner struct {
 	// injection path (-uP). It is nil until one of those features
 	// triggers a successful load.
 	probeDB *fingerprint.ProbeDB
+
+	// enqueueRaw queues one raw port probe, enqueueOnScanner outside tests.
+	// Tests replace it to see which probes a scan loop sends without raw
+	// sockets.
+	enqueueRaw func(ip string, p *port.Port)
 }
 
 type Target struct {
@@ -164,6 +169,7 @@ func NewRunner(options *Options) (*Runner, error) {
 	runner := &Runner{
 		options: options,
 	}
+	runner.enqueueRaw = runner.enqueueOnScanner
 
 	dnsOptions := dnsx.DefaultOptions
 	dnsOptions.MaxRetries = runner.options.Retries
@@ -218,8 +224,15 @@ func NewRunner(options *Options) (*Runner, error) {
 	}
 	excludedIps := append(slices.Clone(nonUnicastRanges), userExcludedIps...)
 
+	// The scanner's ranger adds excludedIps to a library caller's deny list.
+	// Scan-time checks need that list as well: a CIDR target passes the ranger
+	// as long as the address it starts with is allowed.
+	deniedIps := slices.Clone(excludedIps)
+	if options.NetworkPolicyOptions != nil {
+		deniedIps = append(deniedIps, options.NetworkPolicyOptions.DenyList...)
+	}
 	excludedIpsNP, err := networkpolicy.New(networkpolicy.Options{
-		DenyList: excludedIps,
+		DenyList: deniedIps,
 	})
 	if err != nil {
 		return nil, err
@@ -726,6 +739,16 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 		return nil
 	case r.options.Stream && r.options.Passive: // stream passive
 		showNetworkCapabilities(r.options)
+		passiveSources, err := newPassiveService(r.options)
+		if err != nil {
+			// let the input producer finish
+			go func() {
+				for range r.streamChannel {
+				}
+			}()
+			return err
+		}
+		useInternetDB := r.options.usesInternetDB()
 		// create retryablehttp instance
 		httpClient := retryablehttp.NewClient(retryablehttp.DefaultOptionsSingle)
 		r.scanner.ListenHandler.Phase.Set(scan.Scan)
@@ -744,6 +767,16 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 			}
 			if err := r.scanner.IPRanger.Add(cidr); err != nil {
 				gologger.Warning().Msgf("Couldn't track %s in scan results: %s\n", target, err)
+			}
+			if passiveSources != nil {
+				r.wgscan.Add()
+				go func(cidr string) {
+					defer r.wgscan.Done()
+					r.queryPassiveSources(ctx, passiveSources, cidr)
+				}(cidr)
+			}
+			if !useInternetDB {
+				continue
 			}
 			ipStream, _ := mapcidr.IPAddressesAsStream(cidr)
 			for ip := range ipStream {
@@ -780,28 +813,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 						return
 					}
 
-					var passivePorts []*port.Port
-					for _, p := range data.Ports {
-						pp := &port.Port{Port: p, Protocol: protocol.TCP}
-						passivePorts = append(passivePorts, pp)
-					}
-
-					filteredPorts, err := excludePorts(r.options, passivePorts)
-					if err != nil {
-						gologger.Warning().Msgf("Couldn't exclude ports for %s: %s\n", ip, err)
-						return
-					}
-					for _, p := range filteredPorts {
-						r.scanner.ScanResults.AddPort(ip, p)
-						// ignore OnReceive when verification is enabled
-						if r.options.Verify {
-							continue
-						}
-						if r.scanner.OnReceive != nil {
-							r.scanner.OnReceive(&result.HostResult{IP: ip, Ports: []*port.Port{p}})
-						}
-
-					}
+					r.addPassivePorts(ip, data.Ports)
 				}(ip)
 			}
 		}
@@ -1005,7 +1017,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 							ip = r.PickIP(targets, ipIndex)
 						}
 
-						if r.isExcluded(ip) {
+						if r.skipHost(ip) {
 							continue
 						}
 
@@ -1024,33 +1036,11 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 						r.options.ResumeCfg.Index = index
 						r.options.ResumeCfg.Unlock()
 
-						if r.scanner.ScanResults.HasSkipped(ip) {
-							continue
-						}
-						if r.options.PortThreshold > 0 && r.scanner.ScanResults.GetPortCount(ip) >= r.options.PortThreshold {
-							hosts, _ := r.scanner.IPRanger.GetHostsByIP(ip)
-							gologger.Info().Msgf("Skipping %s %v, Threshold reached \n", ip, hosts)
-							r.scanner.ScanResults.AddSkipped(ip)
-							continue
-						}
-
 						if shouldUseRawPackets {
 							if synSender != nil && isV4 && port.Protocol == protocol.TCP {
-								if r.scanner.ScanResults.IPHasPort(ip, port) {
-									continue
-								}
-								if !r.canIScanIfCDN(ip, port) {
-									continue
-								}
-								if !synPacer.wait(ctx) {
+								if !r.sendFastSYN(ctx, synSender, synPacer, dstIP4, srcSum, ip, port) {
 									scanCancelled = true
 									break
-								}
-								if err := synSender.send(dstIP4, srcSum, uint16(port.Port)); err != nil {
-									if isCongestion(err) {
-										synPacer.onCongestion()
-									}
-									gologger.Debug().Msgf("fast send error %s:%d: %s\n", ip, port.Port, err)
 								}
 							} else {
 								r.enumerateRaw(ctx, ip, port, rawWait(synPacer, r.takeLimiter))
@@ -1299,13 +1289,15 @@ func (r *Runner) ConnectVerification() {
 	verifiedResult := result.NewResult()
 
 	for hostResult := range r.scanner.ScanResults.GetIPsPorts() {
-		limiter.Take()
-
 		swg.Add()
 		go func(hostResult *result.HostResult) {
 			defer swg.Done()
 
-			results := r.scanner.ConnectVerify(hostResult.IP, hostResult.Ports)
+			var results []*port.Port
+			for _, p := range hostResult.Ports {
+				limiter.Take()
+				results = append(results, r.scanner.ConnectVerify(hostResult.IP, []*port.Port{p})...)
+			}
 			verifiedResult.SetPorts(hostResult.IP, results)
 			// PortThreshold marks a host Low after truncating its scan. Keep that
 			// state through verification so consumers can distinguish a complete
@@ -1360,26 +1352,71 @@ func (r *Runner) enumerateRaw(ctx context.Context, ip string, p *port.Port, wait
 	case <-ctx.Done():
 		return
 	default:
-		// performs cdn/waf scan exclusions checks
-		if !r.canIScanIfCDN(ip, p) {
-			gologger.Debug().Msgf("Skipping cdn target: %s:%d\n", ip, p.Port)
+		if r.skipPort(ip, p) {
 			return
 		}
-
-		if r.scanner.ScanResults.IPHasPort(ip, p) {
-			return
-		}
-
 		if !wait(ctx) {
 			return
 		}
-		switch p.Protocol {
-		case protocol.TCP:
-			r.scanner.EnqueueTCP(ip, scan.Syn, p)
-		case protocol.UDP:
-			r.scanner.EnqueueUDP(ip, p)
-		}
+		r.enqueueRaw(ip, p)
 	}
+}
+
+// enqueueOnScanner queues one raw port probe on the scanner's send queue.
+func (r *Runner) enqueueOnScanner(ip string, p *port.Port) {
+	switch p.Protocol {
+	case protocol.TCP:
+		r.scanner.EnqueueTCP(ip, scan.Syn, p)
+	case protocol.UDP:
+		r.scanner.EnqueueUDP(ip, p)
+	}
+}
+
+// sendFastSYN sends one SYN through the fast IPv4 sender on the pacer's
+// budget, unless the port needs no probe. It returns false once ctx ends.
+func (r *Runner) sendFastSYN(ctx context.Context, sender *SYNSender, pace *pacer, dst [4]byte, srcSum uint32, ip string, p *port.Port) bool {
+	if r.skipPort(ip, p) {
+		return true
+	}
+	if !pace.wait(ctx) {
+		return false
+	}
+	if err := sender.send(dst, srcSum, uint16(p.Port)); err != nil {
+		if isCongestion(err) {
+			pace.onCongestion()
+		}
+		gologger.Debug().Msgf("fast send error %s:%d: %s\n", ip, p.Port, err)
+	}
+	return true
+}
+
+// skipHost reports whether ip gets no more probes: it is excluded, or it has
+// reached -port-threshold. A host that reaches the threshold is logged and
+// marked skipped here, so later calls stop at HasSkipped.
+func (r *Runner) skipHost(ip string) bool {
+	if r.isExcluded(ip) || r.scanner.ScanResults.HasSkipped(ip) {
+		return true
+	}
+	if r.options.PortThreshold > 0 && r.scanner.ScanResults.GetPortCount(ip) >= r.options.PortThreshold {
+		hosts, _ := r.scanner.IPRanger.GetHostsByIP(ip)
+		gologger.Info().Msgf("Skipping %s %v, Threshold reached \n", ip, hosts)
+		r.scanner.ScanResults.AddSkipped(ip)
+		return true
+	}
+	return false
+}
+
+// skipPort reports whether p on ip needs no probe: it is already open, or
+// -exclude-cdn limits a CDN host to web ports.
+func (r *Runner) skipPort(ip string, p *port.Port) bool {
+	if r.scanner.ScanResults.IPHasPort(ip, p) {
+		return true
+	}
+	if !r.canIScanIfCDN(ip, p) {
+		gologger.Debug().Msgf("Skipping cdn target: %s:%d\n", ip, p.Port)
+		return true
+	}
+	return false
 }
 
 // check if an ip can be scanned in case CDN/WAF exclusions are enabled
@@ -1405,13 +1442,7 @@ func (r *Runner) handleHostPort(ctx context.Context, host, payload string, p *po
 	case <-ctx.Done():
 		return
 	default:
-		// performs cdn scan exclusions checks
-		if !r.canIScanIfCDN(host, p) {
-			gologger.Debug().Msgf("Skipping cdn target: %s:%d\n", host, p.Port)
-			return
-		}
-
-		if r.scanner.ScanResults.IPHasPort(host, p) {
+		if r.skipPort(host, p) {
 			return
 		}
 
@@ -1600,27 +1631,19 @@ func (r *Runner) initServiceDetection(parentCtx context.Context) {
 	opts = append(opts, fingerprint.WithRPCPrograms(loadRPCPrograms(probeFile)))
 
 	if r.options.Proxy != "" {
-		proxyURL := r.options.Proxy
-		if !strings.Contains(proxyURL, "://") {
-			proxyURL = "socks5://" + proxyURL
-		}
-		if r.options.ProxyAuth != "" {
-			if u, err := url.Parse(proxyURL); err == nil {
-				creds := strings.SplitN(r.options.ProxyAuth, ":", 2)
-				if len(creds) == 2 {
-					u.User = url.UserPassword(creds[0], creds[1])
-					proxyURL = u.String()
+		dialer, err := newSOCKS5ProxyDialer(r.options.Proxy, r.options.ProxyAuth, &net.Dialer{Timeout: r.options.ServiceVersionTimeout})
+		if err != nil {
+			gologger.Warning().Msgf("Could not create proxy dialer for service version detection: %s\n", err)
+			opts = append(opts, fingerprint.WithDialer(func(ctx context.Context, network, address string) (net.Conn, error) {
+				return nil, fmt.Errorf("proxy dialer unavailable: %w", err)
+			}))
+		} else {
+			opts = append(opts, fingerprint.WithDialer(func(ctx context.Context, network, address string) (net.Conn, error) {
+				if cd, ok := dialer.(proxy.ContextDialer); ok {
+					return cd.DialContext(ctx, network, address)
 				}
-			}
-		}
-		parsedURL, err := url.Parse(proxyURL)
-		if err == nil {
-			dialer, err := proxy.FromURL(parsedURL, proxy.Direct)
-			if err == nil {
-				opts = append(opts, fingerprint.WithDialer(func(ctx context.Context, network, address string) (net.Conn, error) {
-					return dialer.Dial(network, address)
-				}))
-			}
+				return dialer.Dial(network, address)
+			}))
 		}
 	}
 
@@ -2180,4 +2203,20 @@ func ipMatchesIpVersions(ip string, ipVersions ...string) bool {
 		}
 	}
 	return false
+}
+
+// newSOCKS5ProxyDialer builds a SOCKS5 dialer from -proxy and -proxy-auth
+// using scan.ProxyAddress so -sV accepts the same proxy address and credential
+// forms as the port scanner (including bare service-name ports such as
+// "127.0.0.1:socks").
+func newSOCKS5ProxyDialer(proxyValue, proxyAuth string, forward proxy.Dialer) (proxy.Dialer, error) {
+	addr, auth := scan.ProxyAddress(strings.TrimSpace(proxyValue))
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil || host == "" || portStr == "" {
+		return nil, errors.New("invalid proxy address: expected host:port")
+	}
+	if user, pass, ok := strings.Cut(proxyAuth, ":"); ok {
+		auth = &proxy.Auth{User: user, Password: pass}
+	}
+	return proxy.SOCKS5("tcp", addr, auth, forward)
 }

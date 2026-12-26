@@ -38,7 +38,7 @@ all ports that return a reply.
  - **DNS** Port scan
  - **Automatic IP Deduplication** for DNS port scan
  - **IPv4/IPv6** Port scan (**experimental**)
- - **Passive** Port enumeration using Shodan [Internetdb](https://internetdb.shodan.io)
+ - **Passive** Port enumeration using Shodan [Internetdb](https://internetdb.shodan.io), Shodan or FOFA
  - **Host Discovery** scan (**experimental**)
  - **NMAP** integration for service discovery
  - **Custom UDP payloads** for CONNECT scans
@@ -122,6 +122,7 @@ CONFIGURATION:
    -resume                          resume scan using resume.cfg
    -stream                          stream mode (disables resume, nmap, verify, retries, shuffling, etc)
    -passive                         display passive open ports using shodan internetdb api (automatically enables stream mode)
+   -passive-source string[]         passive sources to query (shodan-idb,shodan,fofa; default shodan-idb, enables -passive)
    -irt, -input-read-timeout value  timeout on input read (default 3m0s)
    -no-stdin                        Disable Stdin processing
 
@@ -130,13 +131,13 @@ HOST-DISCOVERY:
    -show-dead                     show hosts that did not respond to host discovery (requires host discovery)
    -Pn, -skip-host-discovery      Skip Host discovery (Deprecated: use -wn/-with-host-discovery instead)
    -wn, -with-host-discovery      Enable Host discovery
-   -ps, -probe-tcp-syn string[]   TCP SYN Ping (host discovery needs to be enabled)
-   -pa, -probe-tcp-ack string[]   TCP ACK Ping (host discovery needs to be enabled)
-   -pe, -probe-icmp-echo          ICMP echo request Ping (host discovery needs to be enabled)
-   -pp, -probe-icmp-timestamp     ICMP timestamp request Ping (host discovery needs to be enabled)
-   -pm, -probe-icmp-address-mask  ICMP address mask request Ping (host discovery needs to be enabled)
-   -arp, -arp-ping                ARP ping (host discovery needs to be enabled)
-   -nd, -nd-ping                  IPv6 Neighbor Discovery (host discovery needs to be enabled)
+   -ps, -probe-tcp-syn string[]   TCP SYN Ping (enables host discovery)
+   -pa, -probe-tcp-ack string[]   TCP ACK Ping (enables host discovery)
+   -pe, -probe-icmp-echo          ICMP echo request Ping (enables host discovery)
+   -pp, -probe-icmp-timestamp     ICMP timestamp request Ping (enables host discovery)
+   -pm, -probe-icmp-address-mask  ICMP address mask request Ping (enables host discovery)
+   -arp, -arp-ping                ARP ping (enables host discovery)
+   -nd, -nd-ping                  IPv6 Neighbor Discovery (enables host discovery)
    -rev-ptr                       Reverse PTR lookup for input ips
 
 OPTIMIZATION:
@@ -339,7 +340,7 @@ hackerone.com:80
 
 # Host Discovery
 
-Naabu optionally supports multiple options to perform host discovery. Host discovery is optional and can be enabled with the `-wn` flag. `-sn` flag instructs the tool to perform host discovery only.
+Naabu optionally supports multiple options to perform host discovery. Host discovery is optional and can be enabled with the `-wn` flag or any of the probe flags below. `-sn` flag instructs the tool to perform host discovery only.
 
 Available options to perform host discovery:
 
@@ -350,6 +351,16 @@ Available options to perform host discovery:
 - ICMP **timestamp** ping (`-pp`)
 - ICMP **address mask** ping (`-pm`)
 - IPv6 **neighbor discovery** (`-nd`)
+
+# Passive Sources
+
+`-passive` reads open ports from Shodan [InternetDB](https://internetdb.shodan.io), which needs no API key. `-passive-source` picks other sources (it enables `-passive`):
+
+```console
+naabu -host 192.0.2.0/24 -passive-source shodan,fofa
+```
+
+`shodan` and `fofa` need API keys, read like [uncover](https://github.com/projectdiscovery/uncover) does: from `SHODAN_API_KEY`, `FOFA_EMAIL` and `FOFA_KEY`, or from uncover's provider config file. They are queried once per target, and return up to 1000 results per query.
 
 # Configuration file
 

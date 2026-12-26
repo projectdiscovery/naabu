@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"net"
 	"strings"
 
 	fileutil "github.com/projectdiscovery/utils/file"
@@ -49,12 +50,24 @@ func (r *Runner) parseExcludedIps(options *Options) ([]string, error) {
 }
 
 // isExcluded reports whether ip matches the user supplied exclude list
-// (-exclude-hosts / -exclude-file) or nonUnicastRanges.
+// (-exclude-hosts / -exclude-file), the deny list of a library caller's
+// NetworkPolicyOptions, or nonUnicastRanges.
 func (r *Runner) isExcluded(ip string) bool {
 	return r.excludedIpsNP != nil && !r.excludedIpsNP.ValidateAddress(ip)
 }
 
+// getExcludeItems accepts every form -host does (URL, host:port, bracketed
+// IPv6). The port is dropped: exclusions apply to the whole host. Blank
+// entries (an empty line in -ef, a trailing comma in -eh) are skipped.
 func (r *Runner) getExcludeItems(s string) ([]string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, nil
+	}
+	s = normalizeTarget(s)
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		s = host
+	}
 	if isIpOrCidr(s) {
 		return []string{s}, nil
 	}
