@@ -218,8 +218,15 @@ func NewRunner(options *Options) (*Runner, error) {
 	}
 	excludedIps := append(slices.Clone(nonUnicastRanges), userExcludedIps...)
 
+	// The scanner's ranger adds excludedIps to a library caller's deny list.
+	// Scan-time checks need that list as well: a CIDR target passes the ranger
+	// as long as the address it starts with is allowed.
+	deniedIps := slices.Clone(excludedIps)
+	if options.NetworkPolicyOptions != nil {
+		deniedIps = append(deniedIps, options.NetworkPolicyOptions.DenyList...)
+	}
 	excludedIpsNP, err := networkpolicy.New(networkpolicy.Options{
-		DenyList: excludedIps,
+		DenyList: deniedIps,
 	})
 	if err != nil {
 		return nil, err

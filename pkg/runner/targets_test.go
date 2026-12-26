@@ -15,6 +15,7 @@ import (
 	"github.com/projectdiscovery/ipranger"
 	"github.com/projectdiscovery/mapcidr"
 	"github.com/projectdiscovery/naabu/v2/pkg/scan"
+	"github.com/projectdiscovery/networkpolicy"
 	"github.com/stretchr/testify/require"
 )
 
@@ -418,6 +419,18 @@ func TestAddTargetsCIDRWithExcludedFirstAddressKeepsOtherTargets(t *testing.T) {
 		"198.18.77.31", "198.18.77.40", "198.18.77.41", "2001:db8::", "2001:db8::1",
 	}, scannedAddresses(t, r))
 	require.NotContains(t, logged.String(), "invalid host")
+}
+
+// A library caller's deny list reaches the ranger, which splits the CIDR at
+// 198.18.77.28. The rest must still be filtered at scan time.
+func TestAddTargetCIDRSkipsCallerDenyListAddresses(t *testing.T) {
+	r := newTestRunner(t, &Options{
+		NetworkPolicyOptions: &networkpolicy.Options{DenyList: []string{"198.18.77.28", "198.18.77.31"}},
+	})
+
+	require.NoError(t, r.AddTarget("198.18.77.28/30"))
+
+	require.ElementsMatch(t, []string{"198.18.77.29", "198.18.77.30"}, scannedAddresses(t, r))
 }
 
 // 0.0.0.0/8 is always excluded as non-unicast, so the whole IPv4 space
