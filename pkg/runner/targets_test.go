@@ -487,3 +487,17 @@ func TestAddTargetStreamFullyExcludedCIDRIsNamedAndNotStreamed(t *testing.T) {
 	require.Empty(t, r.streamChannel)
 	require.Contains(t, logged.String(), "Skipping host 198.18.77.40/30 as it was excluded")
 }
+
+func TestAddTargetIgnoresExclusionsOfRunnerSharingNetworkPolicy(t *testing.T) {
+	sharedPolicy := &networkpolicy.Options{}
+	earlier, err := NewRunner(&Options{ExcludeIps: "192.0.2.10", NetworkPolicyOptions: sharedPolicy})
+	require.NoError(t, err)
+	defer earlier.Close() //nolint:errcheck
+
+	r, err := NewRunner(&Options{NetworkPolicyOptions: sharedPolicy})
+	require.NoError(t, err)
+	defer r.Close() //nolint:errcheck
+
+	require.NoError(t, r.AddTarget("192.0.2.10"))
+	require.True(t, r.scanner.IPRanger.Contains("192.0.2.10"))
+}
