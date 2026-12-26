@@ -10,6 +10,7 @@ require (
 	github.com/logrusorgru/aurora v2.0.3+incompatible
 	github.com/miekg/dns v1.1.73
 	github.com/pkg/errors v0.9.1
+	github.com/projectdiscovery/asnmap v1.2.0
 	github.com/projectdiscovery/blackrock v0.0.4
 	github.com/projectdiscovery/cdncheck v1.4.0
 	github.com/projectdiscovery/clistats v0.1.13
@@ -77,7 +78,6 @@ require (
 	github.com/muesli/reflow v0.3.0 // indirect
 	github.com/muesli/termenv v0.15.3-0.20240618155329-98d742f6907a // indirect
 	github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55 // indirect
-	github.com/projectdiscovery/asnmap v1.2.0 // indirect
 	github.com/projectdiscovery/fastdialer v0.6.8 // indirect
 	github.com/projectdiscovery/hmap v0.0.109 // indirect
 	github.com/projectdiscovery/machineid v0.0.0-20250715113114-c77eb3567582 // indirect
