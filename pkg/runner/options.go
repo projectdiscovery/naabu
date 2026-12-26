@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"bufio"
+	"bytes"
 	"flag"
 	"fmt"
 	"os"
@@ -472,15 +474,15 @@ func ParseOptions() *Options {
 	// when an explicit value coincides with the compile-time default.
 	setFlags := make(map[string]struct{})
 	flagSet.CommandLine.Visit(func(f *flag.Flag) { setFlags[f.Name] = struct{}{} })
-	// A value supplied by the config file is merged straight into the flag value
+	// A key supplied by the config file is merged straight into the flag value
 	// without going through the command line, so Visit cannot see it. That broke
 	// every later "was it set" decision: the timing template overwrote a config
 	// rate, retries, timeout, warm-up-time or c with its preset, a config seed was
 	// ignored by the shard seed, and a config metrics port left the endpoint off.
-	// A flag that no longer holds its registered default was set by the config
-	// file, so it is treated as user-set here.
-	for _, name := range []string{"rate", "retries", "timeout", "warm-up-time", "c", "seed", "metrics-port", "mp"} {
-		if registered := flagSet.CommandLine.Lookup(name); registered != nil && registered.Value.String() != registered.DefValue {
+	// The keys are read back out of the file rather than inferred from the flag
+	// values, so a key set to its default still counts as user-supplied.
+	if cfgFile != "" {
+		for _, name := range configFileKeys(cfgFile) {
 			setFlags[name] = struct{}{}
 		}
 	}
@@ -501,6 +503,36 @@ func ParseOptions() *Options {
 	}
 
 	return options
+}
+
+// configFileKeys returns the top-level keys of a config file, which is the flat
+// map of flag names goflags merges into the flag values. It reads the keys
+// instead of comparing flag values with their defaults so that a key set to its
+// default value is still recognised as supplied by the file. Lines inside a
+// nested block are indented and skipped, as are comments and blank lines.
+func configFileKeys(path string) []string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+
+	var keys []string
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" || line[0] == ' ' || line[0] == '\t' || line[0] == '#' || line[0] == '-' {
+			continue
+		}
+		key, _, found := strings.Cut(line, ":")
+		if !found {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		if key != "" {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 // positionalTargets returns the targets given as arguments. Flag parsing stops
@@ -599,7 +631,11 @@ func (options *Options) enableMetricsIfPortSet(setFlags map[string]struct{}) {
 	if !long && !short {
 		return
 	}
-	if options.Stream {
+	// Passive mode turns stream on in validation, after this runs, so it has to
+	// be checked here too: a metrics port from the config file would otherwise
+	// enable the stats the stream path rejects, and the run would die on
+	// "stats not supported in stream active mode" instead of ignoring the port.
+	if options.Stream || options.Passive || len(options.PassiveSources) > 0 {
 		gologger.Warning().Msgf("-mp is ignored in stream active mode: the metrics endpoint is not available there\n")
 		return
 	}

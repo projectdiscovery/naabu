@@ -64,3 +64,33 @@ func TestParseOptionsConfigSeedAndMetricsPort(t *testing.T) {
 	require.Equal(t, int64(42), options.Seed)
 	require.True(t, options.EnableProgressBar, "a metrics port from the config file left the endpoint off")
 }
+
+// A key set to its registered default is still supplied by the config file, so
+// the template must not replace it with the preset's value.
+func TestParseOptionsConfigDefaultValuedKeyIsHonoured(t *testing.T) {
+	origArgs := os.Args
+	defer func() { os.Args = origArgs }()
+
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
+	// retries: 3 is the compile-time default; -T 5 would otherwise set 1.
+	require.NoError(t, os.WriteFile(cfg, []byte("retries: 3\n"), 0o600))
+
+	os.Args = []string{"naabu", "-config", cfg, "-duc", "-silent", "-host", "1.1.1.1", "-p", "80", "-T", "5"}
+	options := ParseOptions()
+
+	require.Equal(t, 3, options.Retries, "a default-valued config key was overwritten by the template")
+}
+
+// Passive mode turns stream on during validation, after the metrics decision
+// runs, so the metrics port has to be ignored here rather than enable stats the
+// stream path then rejects.
+func TestEnableMetricsIgnoresPassiveMode(t *testing.T) {
+	for _, options := range []*Options{
+		{Passive: true},
+		{PassiveSources: []string{"shodan-idb"}},
+		{Stream: true},
+	} {
+		options.enableMetricsIfPortSet(map[string]struct{}{"metrics-port": {}})
+		require.False(t, options.EnableProgressBar, "metrics were enabled for a stream-backed mode")
+	}
+}
