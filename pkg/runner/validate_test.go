@@ -267,6 +267,23 @@ func TestServiceVersionValidation(t *testing.T) {
 	})
 }
 
+func TestNmapOutputToStdoutDisablesResultLines(t *testing.T) {
+	tests := []struct {
+		xml, grep string
+		want      bool
+	}{
+		{xml: "-", want: true},
+		{grep: "-", want: true},
+		{xml: "scan.xml", grep: "scan.gnmap", want: false},
+		{want: false},
+	}
+	for _, tc := range tests {
+		o := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l", XMLOutput: tc.xml, GrepOutput: tc.grep}
+		require.NoError(t, o.ValidateOptions())
+		assert.Equal(t, tc.want, o.DisableStdout, "-oX %q -oG %q", tc.xml, tc.grep)
+	}
+}
+
 func TestDiscoveryProbesEnableHostDiscovery(t *testing.T) {
 	origPriv := privileges.IsPrivileged
 	t.Cleanup(func() { privileges.IsPrivileged = origPriv })

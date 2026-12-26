@@ -37,6 +37,12 @@ func (options *Options) ValidateOptions() error {
 		return errNoInputList
 	}
 
+	// -oX - and -oG - make stdout the nmap document, so the per-port lines
+	// would corrupt it.
+	if options.XMLOutput == "-" || options.GrepOutput == "-" {
+		options.DisableStdout = true
+	}
+
 	// As in nmap, a discovery probe asks for host discovery, so it turns it on.
 	if options.hasProbes() {
 		options.WithHostDiscovery = true
