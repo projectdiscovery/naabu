@@ -110,6 +110,13 @@ func (options *Options) ValidateOptions() error {
 		}
 	}
 
+	if len(options.PassiveSources) > 0 {
+		if err := validatePassiveSources(options.PassiveSources); err != nil {
+			return err
+		}
+		options.Passive = true
+	}
+
 	// passive mode enables automatically stream
 	if options.Passive {
 		options.Stream = true

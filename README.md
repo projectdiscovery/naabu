@@ -38,7 +38,7 @@ all ports that return a reply.
  - **DNS** Port scan
  - **Automatic IP Deduplication** for DNS port scan
  - **IPv4/IPv6** Port scan (**experimental**)
- - **Passive** Port enumeration using Shodan [Internetdb](https://internetdb.shodan.io)
+ - **Passive** Port enumeration using Shodan [Internetdb](https://internetdb.shodan.io), Shodan or FOFA
  - **Host Discovery** scan (**experimental**)
  - **NMAP** integration for service discovery
  - **Custom UDP payloads** for CONNECT scans
@@ -122,6 +122,7 @@ CONFIGURATION:
    -resume                          resume scan using resume.cfg
    -stream                          stream mode (disables resume, nmap, verify, retries, shuffling, etc)
    -passive                         display passive open ports using shodan internetdb api (automatically enables stream mode)
+   -passive-source string[]         passive sources to query (shodan-idb,shodan,fofa; default shodan-idb, enables -passive)
    -irt, -input-read-timeout value  timeout on input read (default 3m0s)
    -no-stdin                        Disable Stdin processing
 
@@ -350,6 +351,16 @@ Available options to perform host discovery:
 - ICMP **timestamp** ping (`-pp`)
 - ICMP **address mask** ping (`-pm`)
 - IPv6 **neighbor discovery** (`-nd`)
+
+# Passive Sources
+
+`-passive` reads open ports from Shodan [InternetDB](https://internetdb.shodan.io), which needs no API key. `-passive-source` picks other sources (it enables `-passive`):
+
+```console
+naabu -host 192.0.2.0/24 -passive-source shodan,fofa
+```
+
+`shodan` and `fofa` need API keys, read like [uncover](https://github.com/projectdiscovery/uncover) does: from `SHODAN_API_KEY`, `FOFA_EMAIL` and `FOFA_KEY`, or from uncover's provider config file. They are queried once per target, and return up to 1000 results per query.
 
 # Configuration file
 
