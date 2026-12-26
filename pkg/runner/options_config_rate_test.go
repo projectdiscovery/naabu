@@ -47,3 +47,20 @@ func TestParseOptionsTimingTemplateStillApplies(t *testing.T) {
 		require.Equal(t, 2, options.Retries)
 	})
 }
+
+// The same blind spot hit the other "was it set" checks: a config seed was
+// ignored by the shard seed, and a config metrics port left the endpoint off.
+func TestParseOptionsConfigSeedAndMetricsPort(t *testing.T) {
+	origArgs := os.Args
+	defer func() { os.Args = origArgs }()
+
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(cfg, []byte("seed: 42\nmetrics-port: 9000\n"), 0o600))
+
+	os.Args = []string{"naabu", "-config", cfg, "-duc", "-silent", "-host", "1.1.1.1", "-p", "80"}
+	options := ParseOptions()
+
+	require.True(t, options.SeedSet, "a seed from the config file was ignored")
+	require.Equal(t, int64(42), options.Seed)
+	require.True(t, options.EnableProgressBar, "a metrics port from the config file left the endpoint off")
+}
