@@ -268,6 +268,11 @@ echo AS14421 | naabu -p 80,443
 216.101.17.250:443
 216.101.17.250:80
 ```
+ASNs work in `-exclude-hosts` and `-exclude-file` too, to skip every IP of a network:
+
+```sh
+naabu -list hosts.txt -exclude-hosts AS13335
+```
 You can also get output in json format using `-json` switch. This switch saves the output in the JSON lines format.
 
 ```console
