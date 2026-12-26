@@ -390,6 +390,8 @@ func TestAddTargetFullyExcludedCIDRIsNamedAndLeavesNoTargets(t *testing.T) {
 		"wider exclusion":            {target: "198.18.77.40/30", exclude: "198.18.77.0/24"},
 		"covered by several entries": {target: "198.18.77.0/26", exclude: "198.18.77.0/27,198.18.77.32/27"},
 		"ipv6 wider exclusion":       {target: "2001:db8::/126", exclude: "2001:db8::/64"},
+		// the network policy accepts any IPv6 CIDR, so no split finds this one
+		"ipv6 covered by several entries": {target: "2001:db8::/126", exclude: "2001:db8::/127,2001:db8::2/127"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

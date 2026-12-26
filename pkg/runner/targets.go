@@ -284,18 +284,18 @@ func (r *Runner) addCIDR(network *net.IPNet) bool {
 	return r.addPrefix(cidr)
 }
 
-// addPrefix splits cidr while the ranger rejects it for holding excluded
-// addresses. The network policy reads a CIDR as a URL and checks only the
-// address it starts with, so a CIDR whose first address is excluded would be
-// dropped whole.
+// addPrefix adds cidr unless the exclusions cover it, and splits it while the
+// ranger rejects it. The network policy reads an IPv4 CIDR as a URL and checks
+// only the address it starts with, so an IPv4 CIDR whose first address is
+// excluded would be dropped whole. The policy accepts every IPv6 CIDR.
 func (r *Runner) addPrefix(cidr netip.Prefix) bool {
-	if excluded := r.scanner.IPRanger.Np.DenyRanger; excluded != nil {
-		if _, covered := excluded.LookupPrefix(cidr); covered {
+	if excluded := r.scanner.IPRanger.Np.DenyRanger; excluded != nil && excluded.OverlapsPrefix(cidr) {
+		if r.coveredByExclusions(cidr) {
 			return false
 		}
 		// a single address that overlaps the exclusions is covered by them,
 		// so the split always stops before the last bit
-		if excluded.OverlapsPrefix(cidr) && !r.scanner.IPRanger.IsValid(cidr.String()) {
+		if !r.scanner.IPRanger.IsValid(cidr.String()) {
 			lower, upper := splitPrefix(cidr)
 			addedLower := r.addPrefix(lower)
 			addedUpper := r.addPrefix(upper)
@@ -304,6 +304,21 @@ func (r *Runner) addPrefix(cidr netip.Prefix) bool {
 	}
 	r.queueCIDR(cidr.String())
 	return true
+}
+
+// coveredByExclusions reports whether the exclusions cover every address of
+// cidr, in one entry or several. It descends only into halves that overlap
+// them.
+func (r *Runner) coveredByExclusions(cidr netip.Prefix) bool {
+	excluded := r.scanner.IPRanger.Np.DenyRanger
+	if _, covered := excluded.LookupPrefix(cidr); covered {
+		return true
+	}
+	if cidr.IsSingleIP() || !excluded.OverlapsPrefix(cidr) {
+		return false
+	}
+	lower, upper := splitPrefix(cidr)
+	return r.coveredByExclusions(lower) && r.coveredByExclusions(upper)
 }
 
 // queueCIDR streams cidr or adds it to the ranger as a single entry, as single
