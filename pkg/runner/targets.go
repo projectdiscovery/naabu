@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 
@@ -147,19 +148,16 @@ func (r *Runner) AddTarget(target string) error {
 			return err
 		}
 		for _, cidr := range cidrs {
-			if r.options.Stream {
-				r.streamChannel <- Target{Cidr: cidr.String()}
-			} else if err := r.scanner.IPRanger.AddHostWithMetadata(cidr.String(), "cidr"); err != nil { // Add cidr directly to ranger, as single ips would allocate more resources later
-				gologger.Warning().Msgf("%s\n", err)
+			if !r.addCIDR(cidr) {
+				gologger.Warning().Msgf("Skipping host %s as it was excluded\n", cidr)
 			}
 		}
 		return nil
 	}
 	if iputil.IsCIDR(target) {
-		if r.options.Stream {
-			r.streamChannel <- Target{Cidr: target}
-		} else if err := r.scanner.IPRanger.AddHostWithMetadata(target, "cidr"); err != nil { // Add cidr directly to ranger, as single ips would allocate more resources later
-			gologger.Warning().Msgf("%s\n", err)
+		_, network, _ := net.ParseCIDR(target)
+		if !r.addCIDR(network) {
+			gologger.Warning().Msgf("Skipping host %s as it was excluded\n", target)
 		}
 		return nil
 	}
@@ -272,6 +270,74 @@ func (r *Runner) AddTarget(target string) error {
 	}
 
 	return nil
+}
+
+// addCIDR adds the parts of network that are not excluded and reports whether
+// any part was left. Excluded addresses inside a part are skipped at scan time
+// (isExcluded), so a CIDR is split only where the ranger would reject it.
+func (r *Runner) addCIDR(network *net.IPNet) bool {
+	cidr, err := netip.ParsePrefix(network.String())
+	if err != nil {
+		r.queueCIDR(network.String())
+		return true
+	}
+	return r.addPrefix(cidr)
+}
+
+// addPrefix adds cidr unless the exclusions cover it, and splits it while the
+// ranger rejects it. The network policy reads an IPv4 CIDR as a URL and checks
+// only the address it starts with, so an IPv4 CIDR whose first address is
+// excluded would be dropped whole. The policy accepts every IPv6 CIDR.
+func (r *Runner) addPrefix(cidr netip.Prefix) bool {
+	if excluded := r.scanner.IPRanger.Np.DenyRanger; excluded != nil && excluded.OverlapsPrefix(cidr) {
+		if r.coveredByExclusions(cidr) {
+			return false
+		}
+		// a single address that overlaps the exclusions is covered by them,
+		// so the split always stops before the last bit
+		if !r.scanner.IPRanger.IsValid(cidr.String()) {
+			lower, upper := splitPrefix(cidr)
+			addedLower := r.addPrefix(lower)
+			addedUpper := r.addPrefix(upper)
+			return addedLower || addedUpper
+		}
+	}
+	r.queueCIDR(cidr.String())
+	return true
+}
+
+// coveredByExclusions reports whether the exclusions cover every address of
+// cidr, in one entry or several. It descends only into halves that overlap
+// them.
+func (r *Runner) coveredByExclusions(cidr netip.Prefix) bool {
+	excluded := r.scanner.IPRanger.Np.DenyRanger
+	if _, covered := excluded.LookupPrefix(cidr); covered {
+		return true
+	}
+	if cidr.IsSingleIP() || !excluded.OverlapsPrefix(cidr) {
+		return false
+	}
+	lower, upper := splitPrefix(cidr)
+	return r.coveredByExclusions(lower) && r.coveredByExclusions(upper)
+}
+
+// queueCIDR streams cidr or adds it to the ranger as a single entry, as single
+// ips would allocate more resources later.
+func (r *Runner) queueCIDR(cidr string) {
+	if r.options.Stream {
+		r.streamChannel <- Target{Cidr: cidr}
+	} else if err := r.scanner.IPRanger.AddHostWithMetadata(cidr, "cidr"); err != nil {
+		gologger.Warning().Msgf("%s\n", err)
+	}
+}
+
+// splitPrefix returns the two halves of a masked prefix.
+func splitPrefix(cidr netip.Prefix) (lower, upper netip.Prefix) {
+	bits := cidr.Bits() + 1
+	addr := cidr.Addr().AsSlice()
+	addr[cidr.Bits()/8] |= 0x80 >> (cidr.Bits() % 8)
+	upperAddr, _ := netip.AddrFromSlice(addr)
+	return netip.PrefixFrom(cidr.Addr(), bits), netip.PrefixFrom(upperAddr, bits)
 }
 
 func joinHostPort(host, port string) string {

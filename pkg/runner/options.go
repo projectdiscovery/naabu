@@ -101,6 +101,7 @@ type Options struct {
 	ResumeCfg         *ResumeCfg
 	Stream            bool
 	Passive           bool
+	PassiveSources    goflags.StringSlice
 	OutputCDN         bool // display cdn in use
 	HealthCheck       bool
 	OnlyHostDiscovery bool // Perform only host discovery
@@ -275,6 +276,7 @@ func ParseOptions() *Options {
 		flagSet.BoolVar(&options.Resume, "resume", false, "resume scan using resume.cfg"),
 		flagSet.BoolVar(&options.Stream, "stream", false, "stream mode (disables resume, nmap, verify, retries, shuffling, etc)"),
 		flagSet.BoolVar(&options.Passive, "passive", false, "display passive open ports using shodan internetdb api (automatically enables stream mode)"),
+		flagSet.StringSliceVar(&options.PassiveSources, "passive-source", nil, "passive sources to query (shodan-idb,shodan,fofa; default shodan-idb, enables -passive)", goflags.NormalizedStringSliceOptions),
 		flagSet.DurationVarP(&options.InputReadTimeout, "input-read-timeout", "irt", time.Duration(3*time.Minute), "timeout on input read"),
 		flagSet.BoolVar(&options.DisableStdin, "no-stdin", false, "Disable Stdin processing"),
 	)

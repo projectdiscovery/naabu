@@ -3,13 +3,17 @@ package runner
 import (
 	"bytes"
 	"log"
+	"net"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/gologger/writer"
 	"github.com/projectdiscovery/ipranger"
+	"github.com/projectdiscovery/mapcidr"
 	"github.com/projectdiscovery/naabu/v2/pkg/scan"
 	"github.com/projectdiscovery/networkpolicy"
 	"github.com/stretchr/testify/require"
@@ -275,6 +279,213 @@ func TestAddTargetExcludedIPNamesHost(t *testing.T) {
 	require.False(t, r.scanner.IPRanger.Contains("127.0.0.1"))
 	require.Contains(t, buf.String(), "Skipping host 127.0.0.1 as it was excluded")
 	require.NotContains(t, buf.String(), "invalid host")
+}
+
+// addressesOf lists every address of cidr.
+func addressesOf(t *testing.T, cidr string) []string {
+	t.Helper()
+	ips, err := mapcidr.IPAddressesAsStream(cidr)
+	require.NoError(t, err)
+	var addresses []string
+	for ip := range ips {
+		addresses = append(addresses, ip)
+	}
+	return addresses
+}
+
+// scannedAddresses lists the addresses the scan loops probe for the targets
+// added so far: every address of the target CIDRs that isExcluded keeps.
+func scannedAddresses(t *testing.T, r *Runner) []string {
+	t.Helper()
+	_, targetsV4, targetsV6, _, err := r.GetTargetIps(r.getPreprocessedIps)
+	require.NoError(t, err)
+	var scanned []string
+	for _, cidr := range append(targetsV4, targetsV6...) {
+		for _, ip := range addressesOf(t, cidr.String()) {
+			if !r.isExcluded(ip) {
+				scanned = append(scanned, ip)
+			}
+		}
+	}
+	return scanned
+}
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	buf := &bytes.Buffer{}
+	gologger.DefaultLogger.SetWriter(captureWriter{buf: buf})
+	t.Cleanup(func() { gologger.DefaultLogger.SetWriter(writer.NewCLI()) })
+	return buf
+}
+
+// newTestRunner builds a runner that scans both IP versions.
+func newTestRunner(t *testing.T, options *Options) *Runner {
+	t.Helper()
+	options.IPVersion = []string{"4", "6"}
+	r, err := NewRunner(options)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+	return r
+}
+
+func TestAddTargetCIDRScansOnlyAddressesNotExcluded(t *testing.T) {
+	tests := map[string]struct {
+		target  string
+		exclude string
+		want    []string
+	}{
+		"first address excluded": {
+			target: "198.18.77.30/31", exclude: "198.18.77.30",
+			want: []string{"198.18.77.31"},
+		},
+		"last address excluded": {
+			target: "198.18.77.30/31", exclude: "198.18.77.31",
+			want: []string{"198.18.77.30"},
+		},
+		"middle address excluded": {
+			target: "198.18.77.28/30", exclude: "198.18.77.29",
+			want: []string{"198.18.77.28", "198.18.77.30", "198.18.77.31"},
+		},
+		"first address of a wider cidr excluded": {
+			target: "198.18.77.28/30", exclude: "198.18.77.28",
+			want: []string{"198.18.77.29", "198.18.77.30", "198.18.77.31"},
+		},
+		"address the cidr is written with excluded": {
+			target: "198.18.77.29/30", exclude: "198.18.77.29",
+			want: []string{"198.18.77.28", "198.18.77.30", "198.18.77.31"},
+		},
+		"sub-range at the start excluded": {
+			target: "198.18.77.0/26", exclude: "198.18.77.0/27",
+			want: addressesOf(t, "198.18.77.32/27"),
+		},
+		"start excluded by several entries": {
+			target: "198.18.77.0/26", exclude: "198.18.77.0/28,198.18.77.16/28,198.18.77.33",
+			want: slices.DeleteFunc(addressesOf(t, "198.18.77.32/27"), func(ip string) bool { return ip == "198.18.77.33" }),
+		},
+		"ipv6 first address excluded": {
+			target: "2001:db8::/126", exclude: "2001:db8::",
+			want: []string{"2001:db8::1", "2001:db8::2", "2001:db8::3"},
+		},
+		"ipv6 sub-range at the start excluded": {
+			target: "2001:db8::/125", exclude: "2001:db8::/126",
+			want: []string{"2001:db8::4", "2001:db8::5", "2001:db8::6", "2001:db8::7"},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := newTestRunner(t, &Options{ExcludeIps: tt.exclude})
+
+			require.NoError(t, r.AddTarget(tt.target))
+
+			require.ElementsMatch(t, tt.want, scannedAddresses(t, r))
+		})
+	}
+}
+
+func TestAddTargetFullyExcludedCIDRIsNamedAndLeavesNoTargets(t *testing.T) {
+	tests := map[string]struct {
+		target  string
+		exclude string
+	}{
+		"same cidr":                  {target: "198.18.77.40/32", exclude: "198.18.77.40/32"},
+		"wider exclusion":            {target: "198.18.77.40/30", exclude: "198.18.77.0/24"},
+		"covered by several entries": {target: "198.18.77.0/26", exclude: "198.18.77.0/27,198.18.77.32/27"},
+		"ipv6 wider exclusion":       {target: "2001:db8::/126", exclude: "2001:db8::/64"},
+		// the network policy accepts any IPv6 CIDR, so no split finds this one
+		"ipv6 covered by several entries": {target: "2001:db8::/126", exclude: "2001:db8::/127,2001:db8::2/127"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			logged := captureLog(t)
+			r := newTestRunner(t, &Options{ExcludeIps: tt.exclude})
+
+			require.NoError(t, r.AddTarget(tt.target))
+
+			require.Contains(t, logged.String(), "Skipping host "+tt.target+" as it was excluded")
+			require.NotContains(t, logged.String(), "invalid host")
+			_, _, _, _, err := r.GetTargetIps(r.getPreprocessedIps)
+			require.EqualError(t, err, "no valid ipv4 or ipv6 targets were found")
+		})
+	}
+}
+
+func TestAddTargetsCIDRWithExcludedFirstAddressKeepsOtherTargets(t *testing.T) {
+	logged := captureLog(t)
+	r := newTestRunner(t, &Options{ExcludeIps: "198.18.77.30"})
+
+	require.NoError(t, r.addTargets(strings.NewReader("198.18.77.30/31\n198.18.77.40/31\n2001:db8::/127\n")))
+
+	require.ElementsMatch(t, []string{
+		"198.18.77.31", "198.18.77.40", "198.18.77.41", "2001:db8::", "2001:db8::1",
+	}, scannedAddresses(t, r))
+	require.NotContains(t, logged.String(), "invalid host")
+}
+
+// A library caller's deny list reaches the ranger, which splits the CIDR at
+// 198.18.77.28. The rest must still be filtered at scan time.
+func TestAddTargetCIDRSkipsCallerDenyListAddresses(t *testing.T) {
+	r := newTestRunner(t, &Options{
+		NetworkPolicyOptions: &networkpolicy.Options{DenyList: []string{"198.18.77.28", "198.18.77.31"}},
+	})
+
+	require.NoError(t, r.AddTarget("198.18.77.28/30"))
+
+	require.ElementsMatch(t, []string{"198.18.77.29", "198.18.77.30"}, scannedAddresses(t, r))
+}
+
+// 0.0.0.0/8 is always excluded as non-unicast, so the whole IPv4 space
+// starts with an excluded address.
+func TestAddTargetWholeIPv4SpaceKeepsUnicastAddresses(t *testing.T) {
+	r := newTestRunner(t, &Options{})
+
+	require.NoError(t, r.AddTarget("0.0.0.0/0"))
+
+	_, targetsV4, _, _, err := r.GetTargetIps(r.getPreprocessedIps)
+	require.NoError(t, err)
+	scanned := func(ip string) bool {
+		for _, cidr := range targetsV4 {
+			if cidr.Contains(net.ParseIP(ip)) {
+				return !r.isExcluded(ip)
+			}
+		}
+		return false
+	}
+	require.True(t, scanned("192.0.2.1"))
+	require.True(t, scanned("203.0.113.1"))
+	require.False(t, scanned("0.0.0.1"))
+}
+
+// The stream loop tracks each streamed CIDR in the ranger and scans its
+// addresses that isExcluded keeps.
+func TestAddTargetStreamCIDRWithExcludedFirstAddressStreamsTrackedParts(t *testing.T) {
+	r := newTestRunner(t, &Options{ExcludeIps: "198.18.77.28", Stream: true})
+	r.streamChannel = make(chan Target, 8)
+
+	require.NoError(t, r.AddTarget("198.18.77.28/30"))
+	close(r.streamChannel)
+
+	var scanned []string
+	for target := range r.streamChannel {
+		require.NoError(t, r.scanner.IPRanger.Add(target.Cidr), target.Cidr)
+		for _, ip := range addressesOf(t, target.Cidr) {
+			if !r.isExcluded(ip) {
+				scanned = append(scanned, ip)
+			}
+		}
+	}
+	require.ElementsMatch(t, []string{"198.18.77.29", "198.18.77.30", "198.18.77.31"}, scanned)
+}
+
+func TestAddTargetStreamFullyExcludedCIDRIsNamedAndNotStreamed(t *testing.T) {
+	logged := captureLog(t)
+	r := newTestRunner(t, &Options{ExcludeIps: "198.18.77.0/24", Stream: true})
+	r.streamChannel = make(chan Target, 8)
+
+	require.NoError(t, r.AddTarget("198.18.77.40/30"))
+	close(r.streamChannel)
+
+	require.Empty(t, r.streamChannel)
+	require.Contains(t, logged.String(), "Skipping host 198.18.77.40/30 as it was excluded")
 }
 
 func TestAddTargetIgnoresExclusionsOfRunnerSharingNetworkPolicy(t *testing.T) {

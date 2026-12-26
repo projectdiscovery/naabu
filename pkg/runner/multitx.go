@@ -169,37 +169,15 @@ func (r *Runner) fastScanIndex(ctx context.Context, b *blackrock.BlackRock, inde
 	if ip == "" {
 		ip = r.PickIP(targets, ipIndex)
 	}
-	if r.isExcluded(ip) {
+	if r.skipHost(ip) {
 		return
 	}
 
 	port := r.PickPort(portIndex)
-	if r.scanner.ScanResults.HasSkipped(ip) {
-		return
-	}
-	if r.options.PortThreshold > 0 && r.scanner.ScanResults.GetPortCount(ip) >= r.options.PortThreshold {
-		hosts, _ := r.scanner.IPRanger.GetHostsByIP(ip)
-		gologger.Info().Msgf("Skipping %s %v, Threshold reached \n", ip, hosts)
-		r.scanner.ScanResults.AddSkipped(ip)
-		return
-	}
-
 	if raw {
 		if sender != nil && isV4 && port.Protocol == protocol.TCP {
-			if r.scanner.ScanResults.IPHasPort(ip, port) {
+			if !r.sendFastSYN(ctx, sender, pace, dstIP4, srcSum, ip, port) {
 				return
-			}
-			if !r.canIScanIfCDN(ip, port) {
-				return
-			}
-			if !pace.wait(ctx) {
-				return
-			}
-			if err := sender.send(dstIP4, srcSum, uint16(port.Port)); err != nil {
-				if isCongestion(err) {
-					pace.onCongestion()
-				}
-				gologger.Debug().Msgf("fast send error %s:%d: %s\n", ip, port.Port, err)
 			}
 		} else {
 			r.enumerateRaw(ctx, ip, port, rawWait(pace, r.takeLimiter))

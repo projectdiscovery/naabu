@@ -210,7 +210,7 @@ func NewScanner(options *Options) (*Scanner, error) {
 	}
 
 	if options.Proxy != "" {
-		proxyAddr, urlAuth := proxyAddress(options.Proxy)
+		proxyAddr, urlAuth := ProxyAddress(options.Proxy)
 		if auth == nil {
 			auth = urlAuth
 		}
@@ -241,14 +241,14 @@ func NewScanner(options *Options) (*Scanner, error) {
 	return scanner, err
 }
 
-// proxyAddress extracts the host:port that proxy.SOCKS5 dials from the -proxy
+// ProxyAddress extracts the host:port that proxy.SOCKS5 dials from the -proxy
 // value. The DNS-over-SOCKS5 and -sV dialers both take a URL and add the scheme
 // when it is missing, so "socks5://host:port" is a supported way to pass a
 // proxy; proxy.SOCKS5 itself only accepts host:port and rejected the URL form
 // in every dial ("too many colons in address"), which the connect scan reported
 // as a closed port. Values that are not a socks5 URL are returned unchanged.
 // Credentials embedded in the URL are used when -proxy-auth is not set.
-func proxyAddress(value string) (string, *proxy.Auth) {
+func ProxyAddress(value string) (string, *proxy.Auth) {
 	u, err := url.Parse(value)
 	if err != nil || u.Host == "" || (u.Scheme != "socks5" && u.Scheme != "socks5h") {
 		return value, nil

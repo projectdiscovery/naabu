@@ -2,6 +2,7 @@ package runner
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -266,6 +267,23 @@ func TestServiceVersionValidation(t *testing.T) {
 	})
 }
 
+func TestNmapOutputToStdoutDisablesResultLines(t *testing.T) {
+	tests := []struct {
+		xml, grep string
+		want      bool
+	}{
+		{xml: "-", want: true},
+		{grep: "-", want: true},
+		{xml: "scan.xml", grep: "scan.gnmap", want: false},
+		{want: false},
+	}
+	for _, tc := range tests {
+		o := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l", XMLOutput: tc.xml, GrepOutput: tc.grep}
+		require.NoError(t, o.ValidateOptions())
+		assert.Equal(t, tc.want, o.DisableStdout, "-oX %q -oG %q", tc.xml, tc.grep)
+	}
+}
+
 func TestDiscoveryProbesEnableHostDiscovery(t *testing.T) {
 	origPriv := privileges.IsPrivileged
 	t.Cleanup(func() { privileges.IsPrivileged = origPriv })
@@ -307,5 +325,30 @@ func TestDiscoveryOnlyRejectsProxy(t *testing.T) {
 		err := opts.ValidateOptions()
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "host discovery (-sn) can't be used with a proxy")
+	}
+}
+
+func TestNmapCLIRejectsProxy(t *testing.T) {
+	opts := Options{
+		Host:     []string{"192.168.1.1"},
+		Rate:     1000,
+		DnsOrder: "l",
+		ScanType: ConnectScan,
+		NmapCLI:  "nmap -sT -Pn -n",
+		Proxy:    "127.0.0.1:1080",
+	}
+	err := opts.ValidateOptions()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "-nmap-cli can't be used with a proxy")
+}
+
+func TestResolversSkipEmptyItems(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "resolvers.txt")
+	require.NoError(t, os.WriteFile(file, []byte("\n 1.1.1.1 \n\n8.8.8.8:53\n  \n"), 0o600))
+
+	for _, resolvers := range []string{file, ",1.1.1.1, ,8.8.8.8:53,"} {
+		o := Options{Host: []string{"192.168.1.1"}, Rate: 1000, DnsOrder: "l", Resolvers: resolvers}
+		require.NoError(t, o.ValidateOptions())
+		assert.Equal(t, []string{"1.1.1.1", "8.8.8.8:53"}, o.baseResolvers, resolvers)
 	}
 }
