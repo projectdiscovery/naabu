@@ -92,6 +92,28 @@ func TestMaxRuntimeWarmupDoesNotWarn(t *testing.T) {
 		t.Fatalf("warm-up must not report a partial scan, warned after %s", d)
 	default:
 	}
+	require.False(t, r.scanIncomplete.Load(), "a finished scan is not incomplete")
+}
+
+// A budget that expires while probes are still being sent leaves targets
+// unprobed, and -port-state has to know that before it counts silent hosts.
+func TestMaxRuntimeMarksTheScanIncomplete(t *testing.T) {
+	watchMaxRuntime(t)
+	r, err := NewRunner(&Options{
+		Host:       []string{"127.0.0.1"},
+		Ports:      "1-200",
+		ScanType:   ConnectScan,
+		Rate:       2,
+		Retries:    1,
+		Timeout:    200 * time.Millisecond,
+		MaxRuntime: 300 * time.Millisecond,
+		WarmUpTime: 1,
+	})
+	require.NoError(t, err)
+	defer r.Close() //nolint:errcheck
+
+	require.NoError(t, r.RunEnumeration(context.Background()))
+	require.True(t, r.scanIncomplete.Load(), "a scan stopped by -max-runtime is incomplete")
 }
 
 // Stream mode used to walk every port of the current target after the budget

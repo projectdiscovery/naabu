@@ -59,3 +59,57 @@ func TestPortStatesKeepsAnsweredHosts(t *testing.T) {
 	require.Equal(t, 0, states["192.0.2.1"].filtered, "both probed ports answered")
 	require.Equal(t, 2, states["192.0.2.2"].filtered, "a silent host is filtered on every probed port")
 }
+
+// A -port-threshold host is skipped before every port is probed. --verify can
+// then drop the open port that seeded it in the result, leaving it with no entry
+// at all. The replay must not fill that gap with "every probed port filtered":
+// its remaining ports were never sent.
+func TestPortStatesSkippedHostStaysUnknown(t *testing.T) {
+	r := newConnectRunner(t)
+	r.countFiltered = true
+	r.options.PortState = true
+	r.options.IPVersion = []string{"4"}
+	r.scanner.Ports = []*port.Port{
+		{Port: 80, Protocol: protocol.TCP},
+		{Port: 443, Protocol: protocol.TCP},
+	}
+
+	_, network, err := net.ParseCIDR("192.0.2.0/30")
+	require.NoError(t, err)
+	r.scanTargets4 = []*net.IPNet{network}
+
+	// 192.0.2.1 was stopped by the threshold and its verified-open port dropped.
+	scanResults := result.NewResult()
+	scanResults.AddSkipped("192.0.2.1")
+
+	states := r.computePortStates(scanResults)
+
+	require.Contains(t, states, "192.0.2.1")
+	require.Equal(t, -1, states["192.0.2.1"].filtered, "a skipped host's unprobed ports are unknown, not filtered")
+	require.Equal(t, 2, states["192.0.2.2"].filtered, "an ordinary silent host is still fully filtered")
+}
+
+// -max-runtime stops the send phase partway. The targets it never reached were
+// not probed at all, so they must stay absent rather than being reported as
+// filtered on every configured port.
+func TestPortStatesIncompleteScanReportsNoFilteredHosts(t *testing.T) {
+	r := newConnectRunner(t)
+	r.countFiltered = true
+	r.options.PortState = true
+	r.options.IPVersion = []string{"4"}
+	r.scanner.Ports = []*port.Port{{Port: 80, Protocol: protocol.TCP}}
+
+	_, network, err := net.ParseCIDR("192.0.2.0/30")
+	require.NoError(t, err)
+	r.scanTargets4 = []*net.IPNet{network}
+	r.scanIncomplete.Store(true)
+
+	scanResults := result.NewResult()
+	scanResults.AddClosedPort("192.0.2.1", &port.Port{Port: 80, Protocol: protocol.TCP})
+
+	states := r.computePortStates(scanResults)
+
+	require.Len(t, states, 1, "only the host that actually answered is reported")
+	require.Len(t, states["192.0.2.1"].closed, 1, "closed ports found before the stop are still reported")
+	require.Equal(t, -1, states["192.0.2.1"].filtered, "an incomplete scan cannot tell filtered from unprobed")
+}

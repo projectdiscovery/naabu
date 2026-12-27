@@ -63,7 +63,9 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 	for ip, ports := range scanResults.GetClosedPorts() {
 		states[ip] = hostPortStates{closed: sortedPorts(ports), filtered: -1}
 	}
-	if !r.countFiltered {
+	// An incomplete scan leaves targets unprobed; replaying them would report
+	// ports that were never sent as filtered.
+	if !r.countFiltered || r.scanIncomplete.Load() {
 		return states
 	}
 	openCounts := scanResults.GetTCPPortCounts()
@@ -73,7 +75,7 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 		}
 	}
 	allTCP, webTCP := r.probedTCPPorts()
-	r.addUnansweredHosts(states, allTCP, webTCP)
+	r.addUnansweredHosts(states, scanResults, allTCP, webTCP)
 	for ip, s := range states {
 		// -port-threshold stops probing a host early, so its silent ports
 		// were not all probed.
@@ -99,7 +101,7 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 // about: a firewall that drops every probe is exactly that host. It re-streams
 // the targets instead of holding them, so memory stays bounded by the hosts that
 // did answer.
-func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, allTCP, webTCP int) {
+func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResults *result.Result, allTCP, webTCP int) {
 	for _, targets := range [][]*net.IPNet{r.scanTargets4, r.scanTargets6} {
 		for _, target := range targets {
 			if target == nil {
@@ -121,9 +123,18 @@ func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, allTCP, we
 				if !r.canIScanIfCDN(ip, &port.Port{}) {
 					probed = webTCP
 				}
-				if probed > 0 {
-					states[ip] = hostPortStates{filtered: probed}
+				if probed == 0 {
+					continue
 				}
+				// -port-threshold stops probing a host early. --verify can then
+				// drop the open port that would have seeded it here, and its
+				// remaining ports were never probed: leave the count unknown
+				// rather than calling every one of them filtered.
+				if scanResults.HasSkipped(ip) {
+					states[ip] = hostPortStates{filtered: -1}
+					continue
+				}
+				states[ip] = hostPortStates{filtered: probed}
 			}
 		}
 	}

@@ -71,6 +71,11 @@ type Runner struct {
 	// scanTargets4/scanTargets6 are the probed targets of the current scan, used
 	// by -port-state to report hosts that never answered. See enableFilteredCount.
 	scanTargets4, scanTargets6 []*net.IPNet
+	// scanIncomplete is set when the send phase stopped before probing every
+	// target, as -max-runtime and a cancel do. A target never reached is not a
+	// target that stayed silent, so -port-state must not report its ports as
+	// filtered. See computePortStates.
+	scanIncomplete atomic.Bool
 	// portStatesFor and portStatesCache memoize portStates for one result set,
 	// since the console, file and nmap outputs all need the same view.
 	portStatesMu    sync.Mutex
@@ -1129,6 +1134,12 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 				}
 				r.options.ResumeCfg.Unlock()
 			}
+		}
+
+		// A cancelled send phase left part of the (host, port) space unprobed,
+		// so the targets it never reached cannot be counted as fully filtered.
+		if ctx.Err() != nil {
+			r.scanIncomplete.Store(true)
 		}
 
 		// Sending is done; ending the budget here keeps warm-up and -sV from
