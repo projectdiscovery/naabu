@@ -3,6 +3,7 @@ package runner
 import (
 	"testing"
 
+	"github.com/projectdiscovery/clistats"
 	goflags "github.com/projectdiscovery/goflags"
 	"github.com/stretchr/testify/require"
 )
@@ -46,4 +47,25 @@ func validBaseOptions() *Options {
 		Ports: "80",
 		Rate:  1000,
 	}
+}
+
+// -stats with -mp 0 asks for console statistics and no endpoint. Left alone the
+// stats engine would open /metrics on a random free port instead.
+func TestStatsWithZeroMetricsPortKeepsTheEndpointOff(t *testing.T) {
+	before := clistats.DefaultOptions
+	defer func() { clistats.DefaultOptions = before }()
+
+	r, err := NewRunner(&Options{
+		Host:              []string{"127.0.0.1"},
+		Ports:             "80",
+		Rate:              1000,
+		EnableProgressBar: true,
+		MetricsPort:       0,
+	})
+	require.NoError(t, err)
+	defer r.Close() //nolint:errcheck
+
+	require.NotNil(t, r.stats, "-stats still gives console statistics")
+	require.False(t, r.stats.Options.Web, "no endpoint was asked for")
+	require.True(t, clistats.DefaultOptions.Web, "the package defaults must not be edited")
 }

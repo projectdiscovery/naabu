@@ -19,12 +19,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/projectdiscovery/gcache"
 	"github.com/miekg/dns"
 	"github.com/pkg/errors"
 	"github.com/projectdiscovery/blackrock"
 	"github.com/projectdiscovery/clistats"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
+	"github.com/projectdiscovery/gcache"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/mapcidr"
 	"github.com/projectdiscovery/naabu/v2/pkg/fingerprint"
@@ -283,9 +283,15 @@ func NewRunner(options *Options) (*Runner, error) {
 	runner.scanner.Ports = ports
 
 	if options.EnableProgressBar {
-		defaultOptions := &clistats.DefaultOptions
-		defaultOptions.ListenPort = options.MetricsPort
-		stats, err := clistats.NewWithOptions(context.Background(), defaultOptions)
+		// Copy the package defaults instead of editing them: they are global, so
+		// one run's port would leak into the next runner in the same process.
+		statsOptions := clistats.DefaultOptions
+		statsOptions.ListenPort = options.MetricsPort
+		// -mp 0 keeps the metrics endpoint off even with -stats. Left on, the
+		// engine would fall back to a random free port and serve /metrics where
+		// nobody asked for it.
+		statsOptions.Web = options.MetricsPort != 0
+		stats, err := clistats.NewWithOptions(context.Background(), &statsOptions)
 		if err != nil {
 			gologger.Warning().Msgf("Couldn't create progress engine: %s\n", err)
 		} else {
