@@ -235,7 +235,7 @@ func ParseOptions() *Options {
 	)
 
 	flagSet.CreateGroup("rate-limit", "Rate-limit",
-		flagSet.IntVar(&options.Threads, "c", DefaultThreadsNum, "general internal worker threads"),
+		flagSet.IntVar(&options.Threads, "c", DefaultThreadsNum, "general internal worker threads (0 uses the default)"),
 		flagSet.IntVar(&options.Rate, "rate", DefaultRateSynScan, "packets to send per second"),
 		flagSet.IntVarP(&options.TxWorkers, "tx-workers", "tw", 1, "parallel transmit workers for the fast SYN sender"),
 	)
@@ -306,17 +306,17 @@ func ParseOptions() *Options {
 		flagSet.BoolVarP(&options.ServiceDiscovery, "service-discovery", "sD", false, "Service Discovery"),
 		flagSet.BoolVarP(&options.ServiceVersion, "service-version", "sV", false, "Service Version"),
 		flagSet.BoolVar(&options.ServiceVersionFast, "sV-fast", false, "only probe port-hinted services (faster)"),
-		flagSet.DurationVar(&options.ServiceVersionTimeout, "sV-timeout", 5*time.Second, "timeout for service version probes"),
-		flagSet.IntVar(&options.ServiceVersionWorkers, "sV-workers", 25, "number of concurrent service version workers"),
+		flagSet.DurationVar(&options.ServiceVersionTimeout, "sV-timeout", 5*time.Second, "timeout for service version probes (0 uses the default)"),
+		flagSet.IntVar(&options.ServiceVersionWorkers, "sV-workers", 25, "number of concurrent service version workers (0 uses the default)"),
 		flagSet.StringVar(&options.ServiceProbesFile, "sV-probes", "", "custom nmap-service-probes file path (auto-detected from local nmap install if empty)"),
 		flagSet.BoolVarP(&options.UDPProbes, "udp-probes", "uP", false, "send protocol-specific payloads on UDP scans using nmap-service-probes"),
 	)
 
 	flagSet.CreateGroup("optimization", "Optimization",
-		flagSet.IntVar(&options.Retries, "retries", DefaultRetriesSynScan, "number of retries for the port scan"),
-		flagSet.Var(newMillisecondDuration(&options.Timeout, DefaultPortTimeoutSynScan), "timeout", "time to wait before timing out (e.g. 500ms, 2s; a bare number is milliseconds)"),
-		flagSet.IntVar(&options.WarmUpTime, "warm-up-time", defaultWarmUpTime, "time in seconds between scan phases"),
-		flagSet.DurationVarP(&options.MaxRuntime, "max-runtime", "mrt", 0, "stop sending port scan probes after this long and report results so far (e.g. 10m)"),
+		flagSet.IntVar(&options.Retries, "retries", DefaultRetriesSynScan, "number of retries for the port scan (0 uses the default)"),
+		flagSet.Var(newMillisecondDuration(&options.Timeout, DefaultPortTimeoutSynScan), "timeout", "time to wait before timing out (e.g. 500ms, 2s; a bare number is milliseconds; 0 uses the scan type default)"),
+		flagSet.IntVar(&options.WarmUpTime, "warm-up-time", defaultWarmUpTime, "time in seconds between scan phases (0 uses the default)"),
+		flagSet.DurationVarP(&options.MaxRuntime, "max-runtime", "mrt", 0, "stop sending port scan probes after this long and report results so far (e.g. 10m, 0 = no limit)"),
 		flagSet.IntVarP(&options.TimingTemplate, "timing", "T", DefaultTimingTemplate, "timing template, higher is faster (0-5)"),
 		flagSet.BoolVar(&options.Ping, "ping", false, "ping probes for verification of host"),
 		flagSet.BoolVar(&options.Verify, "verify", false, "validate the ports again with TCP verification"),
@@ -336,7 +336,7 @@ func ParseOptions() *Options {
 		flagSet.BoolVar(&options.Version, "version", false, "display version of naabu"),
 		flagSet.BoolVar(&options.EnableProgressBar, "stats", false, "display stats of the running scan (deprecated)"),
 		flagSet.IntVarP(&options.StatsInterval, "stats-interval", "si", DefautStatsInterval, "number of seconds to wait between showing a statistics update (deprecated)"),
-		flagSet.IntVarP(&options.MetricsPort, "metrics-port", "mp", 63636, "port to expose naabu metrics on (setting it starts the endpoint)"),
+		flagSet.IntVarP(&options.MetricsPort, "metrics-port", "mp", 63636, "port to expose naabu metrics on (setting it starts the endpoint, 0 disables it)"),
 	)
 
 	flagSet.CreateGroup("cloud", "Cloud",

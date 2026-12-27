@@ -406,3 +406,71 @@ func TestResolversSkipEmptyItems(t *testing.T) {
 		assert.Equal(t, []string{"1.1.1.1", "8.8.8.8:53"}, o.baseResolvers, resolvers)
 	}
 }
+
+// validNumericOptions is the smallest Options that passes validation, so each
+// case below changes exactly one numeric option.
+func validNumericOptions() *Options {
+	return &Options{
+		Host:                  []string{"example.com"},
+		Rate:                  1000,
+		DnsOrder:              "l",
+		ScanType:              ConnectScan,
+		Threads:               1,
+		Retries:               1,
+		WarmUpTime:            2,
+		ServiceVersionWorkers: 25,
+		ServiceVersionTimeout: 5 * time.Second,
+	}
+}
+
+// Every numeric option refuses a value that cannot mean what the user asked,
+// instead of being quietly reinterpreted somewhere down the scan.
+func TestValidateRefusesImpossibleNumericOptions(t *testing.T) {
+	cases := map[string]struct {
+		apply func(*Options)
+		want  string
+	}{
+		"negative threads":       {func(o *Options) { o.Threads = -1 }, "invalid -c -1 (must not be negative; 0 uses the default)"},
+		"negative retries":       {func(o *Options) { o.Retries = -2 }, "invalid -retries -2 (must not be negative; 0 uses the default)"},
+		"negative warm-up":       {func(o *Options) { o.WarmUpTime = -1 }, "invalid -warm-up-time -1 (must not be negative; 0 uses the default)"},
+		"negative max-runtime":   {func(o *Options) { o.MaxRuntime = -time.Second }, "invalid -max-runtime -1s (must not be negative; 0 means no limit)"},
+		"negative timeout":       {func(o *Options) { o.Timeout = -time.Second }, "invalid -timeout -1s (must not be negative; 0 uses the scan type default)"},
+		"negative read timeout":  {func(o *Options) { o.InputReadTimeout = -time.Second }, "invalid -input-read-timeout -1s (must not be negative)"},
+		"negative stats":         {func(o *Options) { o.StatsInterval = -1 }, "invalid -stats-interval -1 (must not be negative)"},
+		"metrics port too large": {func(o *Options) { o.MetricsPort = 70000 }, "invalid -metrics-port 70000 (valid range 0-65535, 0 disables the endpoint)"},
+		"metrics port negative":  {func(o *Options) { o.MetricsPort = -1 }, "invalid -metrics-port -1 (valid range 0-65535, 0 disables the endpoint)"},
+		"sV workers negative":    {func(o *Options) { o.ServiceVersion, o.ServiceVersionWorkers = true, -1 }, "invalid -sV-workers -1 (must not be negative; 0 uses the default)"},
+		"sV timeout negative":    {func(o *Options) { o.ServiceVersion, o.ServiceVersionTimeout = true, -time.Second }, "invalid -sV-timeout -1s (must not be negative; 0 uses the default)"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			options := validNumericOptions()
+			c.apply(options)
+			require.EqualError(t, options.ValidateOptions(), c.want)
+		})
+	}
+}
+
+// Zero keeps its documented meaning wherever it has one, so the value a caller
+// left unset is filled in rather than refused.
+func TestValidateZeroNumericOptionsUseDefaults(t *testing.T) {
+	options := validNumericOptions()
+	options.Threads = 0
+	options.Retries = 0
+	options.WarmUpTime = 0
+	options.MaxRuntime = 0
+	options.Timeout = 0
+	options.MetricsPort = 0
+	options.ServiceVersionWorkers = 0
+	options.ServiceVersionTimeout = 0
+
+	require.NoError(t, options.ValidateOptions())
+	require.Equal(t, DefaultThreadsNum, options.Threads, "-c 0 uses the default")
+	require.Equal(t, DefaultRetriesSynScan, options.Retries, "-retries 0 uses the default")
+	require.Equal(t, 2, options.WarmUpTime, "-warm-up-time 0 uses the default")
+	require.Zero(t, options.MaxRuntime, "-max-runtime 0 means no limit")
+	require.Zero(t, options.MetricsPort, "-metrics-port 0 disables the endpoint")
+	// -sV is off, so its worker and timeout values are not consulted.
+	require.Zero(t, options.ServiceVersionWorkers)
+	require.Zero(t, options.ServiceVersionTimeout)
+}
