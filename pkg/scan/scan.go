@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
 	"os"
@@ -116,7 +115,7 @@ type Scanner struct {
 	ScanType             string
 	ListenHandler        *ListenHandler
 	OnReceive            result.ResultFn
-	workersWg sync.WaitGroup
+	workersWg            sync.WaitGroup
 	// cancelWorkers cancels the context that drives the result workers so that
 	// Close can release them even when the scan context has not been cancelled
 	// yet (e.g. Close called out of order or on early teardown). Without it
@@ -547,6 +546,49 @@ func (s *Scanner) dialTarget(host string, p *port.Port, timeout time.Duration, f
 	return proxyDialer.DialContext(ctx, p.Protocol.String(), hostport)
 }
 
+// udpProbeReadSize bounds the datagram probeUDP reads. The payload is never
+// inspected, so the buffer only has to be large enough that an ordinary reply
+// fits; a larger one is still an answer, either truncated silently (unix) or
+// reported as a message-too-long error (windows). 8192 is the buffer the
+// previous io.Copy loop used.
+const udpProbeReadSize = 8192
+
+// probeUDP sends one probe on a connected UDP socket and waits for one
+// datagram back. Any datagram counts as a response, including a zero-length
+// one: an echo of the default empty probe or a bare acknowledgement still
+// means the port answered. The previous loop counted bytes and kept reading
+// for a second datagram, so a service that replied with an empty payload
+// looked closed, and every open UDP port also held its socket until -timeout
+// expired.
+func probeUDP(conn net.Conn, payload []byte, timeout time.Duration) (bool, error) {
+	if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		return false, err
+	}
+	if _, err := conn.Write(payload); err != nil {
+		return false, err
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+		return false, err
+	}
+	var reply [udpProbeReadSize]byte
+	if _, err := conn.Read(reply[:]); err != nil {
+		// A reply bigger than the buffer is still a reply: windows reports it
+		// as a message-too-long error, and unix truncates without one.
+		if isMessageTooLong(err) {
+			return true, nil
+		}
+		// A port that stays silent is a negative result, not a failure: the
+		// read simply timed out. On a connected UDP socket an ICMP
+		// port-unreachable surfaces as a refusal, which also means the port
+		// is not open.
+		if os.IsTimeout(err) || IsRefused(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
 // ConnectPort a single host and port
 func (s *Scanner) ConnectPort(host, payload string, p *port.Port, timeout time.Duration) (bool, error) {
 	conn, err := s.dialTarget(host, p, timeout, false)
@@ -561,9 +603,6 @@ func (s *Scanner) ConnectPort(host, payload string, p *port.Port, timeout time.D
 	// udp needs data probe
 	switch p.Protocol {
 	case protocol.UDP:
-		if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
-			return false, err
-		}
 		// When the caller did not pass a custom payload (-cp), let the
 		// configured per-scanner UDPProbeProvider produce one for the
 		// destination port. With no provider the bytes stay empty
@@ -572,18 +611,7 @@ func (s *Scanner) ConnectPort(host, payload string, p *port.Port, timeout time.D
 		if len(body) == 0 {
 			body = s.udpProbePayload(p.Port)
 		}
-		if _, err := conn.Write(body); err != nil {
-			return false, err
-		}
-		if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
-			return false, err
-		}
-		n, err := io.Copy(io.Discard, conn)
-		// ignore timeout errors
-		if err != nil && !os.IsTimeout(err) {
-			return false, err
-		}
-		return n > 0, nil
+		return probeUDP(conn, body, timeout)
 	case protocol.TCP:
 		// Perform TLS detection for TCP connections if enabled
 		if EnableTLSDetection {
