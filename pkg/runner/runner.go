@@ -281,6 +281,10 @@ func NewRunner(options *Options) (*Runner, error) {
 	runner.options.ScanType = scanner.ScanType
 
 	runner.scanner.Ports = ports
+	// -sD names the ports before any probe is sent: the scanner shares these
+	// pointers with every host, so naming them later would race, and naming them
+	// here means every output format and the stored result carry the name.
+	runner.namePorts(runner.scanner.Ports)
 
 	if options.EnableProgressBar {
 		defaultOptions := &clistats.DefaultOptions
@@ -380,9 +384,6 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 	if !ipMatchesIpVersions(hostResult.IP, r.options.IPVersion...) {
 		return
 	}
-	// -sD names the ports before the live output below writes them, so the console
-	// and the streamed JSON/CSV carry the same service the final output does.
-	r.applyServiceNames(hostResult)
 
 	dt, err := r.hostsForIP(hostResult.IP)
 	if err != nil {
@@ -1787,9 +1788,6 @@ func (r *Runner) handleOutput(scanResults *result.Result) {
 // Callers serialize incremental writes through the fingerprint result consumer.
 func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostResult) {
 	incremental := completed != nil
-	// -sD names the port before any format sees it, so text, JSON, CSV and the
-	// nmap XML all report the same service.
-	r.applyServiceNames(completed)
 	if incremental && completed.MacAddress == "" {
 		if ip := net.ParseIP(completed.IP); ip != nil && ip.IsPrivate() {
 			mac, cached := r.fpMACs[completed.IP]
@@ -1883,7 +1881,6 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 			hosts = scanResults.GetIPsPorts()
 		}
 		for hostResult := range hosts {
-			r.applyServiceNames(hostResult)
 			dt, err := r.hostsForIP(hostResult.IP)
 			if err != nil {
 				continue

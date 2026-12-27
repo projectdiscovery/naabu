@@ -10,7 +10,6 @@ import (
 
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
-	"github.com/projectdiscovery/naabu/v2/pkg/result"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,27 +20,27 @@ func TestServiceDiscoveryNamesPorts(t *testing.T) {
 	r := newConnectRunner(t)
 	r.options.ServiceDiscovery = true
 
-	hr := &result.HostResult{IP: "192.0.2.1", Ports: []*port.Port{
+	ports := []*port.Port{
 		{Port: 80, Protocol: protocol.TCP},
 		{Port: 443, Protocol: protocol.TCP},
 		{Port: 123, Protocol: protocol.UDP},
 		{Port: 64999, Protocol: protocol.TCP},
-	}}
-	r.applyServiceNames(hr)
+	}
+	r.namePorts(ports)
 
-	require.Equal(t, "http", hr.Ports[0].Service.Name)
-	require.Equal(t, "https", hr.Ports[1].Service.Name)
-	require.Equal(t, "ntp", hr.Ports[2].Service.Name)
-	require.Nil(t, hr.Ports[3].Service, "a port with no agreed name keeps none")
+	require.Equal(t, "http", ports[0].Service.Name)
+	require.Equal(t, "https", ports[1].Service.Name)
+	require.Equal(t, "ntp", ports[2].Service.Name)
+	require.Nil(t, ports[3].Service, "a port with no agreed name keeps none")
 }
 
 func TestServiceDiscoveryOffLeavesPortsAlone(t *testing.T) {
 	r := newConnectRunner(t)
-	hr := &result.HostResult{IP: "192.0.2.1", Ports: []*port.Port{{Port: 80, Protocol: protocol.TCP}}}
+	ports := []*port.Port{{Port: 80, Protocol: protocol.TCP}}
 
-	r.applyServiceNames(hr)
+	r.namePorts(ports)
 
-	require.Nil(t, hr.Ports[0].Service)
+	require.Nil(t, ports[0].Service)
 }
 
 // -sV says what is really listening; -sD only fills what -sV did not name.
@@ -49,15 +48,15 @@ func TestServiceDiscoveryKeepsIdentifiedService(t *testing.T) {
 	r := newConnectRunner(t)
 	r.options.ServiceDiscovery = true
 
-	hr := &result.HostResult{IP: "192.0.2.1", Ports: []*port.Port{{
+	ports := []*port.Port{{
 		Port:     80,
 		Protocol: protocol.TCP,
 		Service:  &port.Service{Name: "nginx", Product: "nginx", Version: "1.25"},
-	}}}
-	r.applyServiceNames(hr)
+	}}
+	r.namePorts(ports)
 
-	require.Equal(t, "nginx", hr.Ports[0].Service.Name, "an identified service is not replaced")
-	require.Equal(t, "1.25", hr.Ports[0].Service.Version)
+	require.Equal(t, "nginx", ports[0].Service.Name, "an identified service is not replaced")
+	require.Equal(t, "1.25", ports[0].Service.Version)
 }
 
 func TestServiceDiscoveryIsProtocolAware(t *testing.T) {

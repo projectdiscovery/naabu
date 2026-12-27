@@ -3,7 +3,6 @@ package runner
 import (
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
-	"github.com/projectdiscovery/naabu/v2/pkg/result"
 )
 
 // -sD reports the name a port number carries. The table is deliberately small:
@@ -52,14 +51,20 @@ func serviceName(p *port.Port) string {
 	return tcpServiceNames[p.Port]
 }
 
-// applyServiceNames fills the service name of every open port when -sD is set.
-// A name -sV already identified wins, so the two flags compose: -sV says what is
-// really listening, -sD says what the port number usually means.
-func (r *Runner) applyServiceNames(hostResult *result.HostResult) {
-	if hostResult == nil || !r.options.ServiceDiscovery {
+// namePorts fills the service name of the scan's port list when -sD is set.
+//
+// It runs once, before any probe is sent, on purpose: the scanner hands the same
+// *port.Port to every host it scans, so naming them while scans are in flight
+// would be a write shared across goroutines. Naming them up front also means the
+// stored result the nmap writers read carries the name, not just the live stream.
+//
+// A name -sV identifies wins, so the two flags compose: -sV says what is really
+// listening, -sD says what the port number usually means.
+func (r *Runner) namePorts(ports []*port.Port) {
+	if !r.options.ServiceDiscovery {
 		return
 	}
-	for _, p := range hostResult.Ports {
+	for _, p := range ports {
 		if p == nil || (p.Service != nil && p.Service.Name != "") {
 			continue
 		}
