@@ -349,6 +349,15 @@ func ParseOptions() *Options {
 		flagSet.StringVarP(&options.AssetFileUpload, "dashboard-upload", "pdu", "", "upload naabu output file (jsonl) in projectdiscovery cloud (pdcp) UI dashboard"),
 	)
 
+	// goflags writes a config file at the path -config points to when that file
+	// does not exist yet, so a file found after parsing can be one this run just
+	// created. Only a file that was already there is the user's default config,
+	// and only a resolved home directory gives one at all.
+	defaultConfigBeforeParse := ""
+	if path := DefaultConfigFilePath(); path != "" && fileutil.FileExists(path) {
+		defaultConfigBeforeParse = path
+	}
+
 	_ = flagSet.Parse()
 
 	if options.ListOutputFields {
@@ -364,12 +373,7 @@ func ParseOptions() *Options {
 
 	// The announcement waits until output is configured, so -silent suppresses it
 	// like every other informational line.
-	usedDefaultConfig := false
-	if cfgFile == "" {
-		if cfgFile = resolveConfigFile(""); cfgFile != "" {
-			usedDefaultConfig = true
-		}
-	}
+	cfgFile, usedDefaultConfig := configFileToUse(cfgFile, defaultConfigBeforeParse)
 	if cfgFile != "" {
 		if !fileutil.FileExists(cfgFile) {
 			gologger.Fatal().Msgf("given config file '%s' does not exist", cfgFile)
@@ -506,16 +510,17 @@ func ParseOptions() *Options {
 	return options
 }
 
-// resolveConfigFile returns the config file to merge. -config wins; without it the
-// documented default path is used when a file is there.
-func resolveConfigFile(given string) string {
+// configFileToUse returns the config file to merge and whether it is the default
+// one. -config wins; without it the default path is used only when a file was
+// already there before flag parsing, which writes that file when it is missing.
+func configFileToUse(given, defaultBeforeParse string) (string, bool) {
 	if given != "" {
-		return given
+		return given, false
 	}
-	if defaultConfig := DefaultConfigFilePath(); fileutil.FileExists(defaultConfig) {
-		return defaultConfig
+	if defaultBeforeParse != "" {
+		return defaultBeforeParse, true
 	}
-	return ""
+	return "", false
 }
 
 // positionalTargets returns the targets given as arguments. Flag parsing stops

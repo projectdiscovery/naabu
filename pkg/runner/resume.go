@@ -33,9 +33,15 @@ func DefaultResumeFilePath() string {
 }
 
 // DefaultConfigFilePath returns the path -config defaults to: the same directory
-// as the resume file, with config.yaml in it.
+// as the resume file, with config.yaml in it. It is empty when no home directory
+// resolves, since the path would then be relative to the working directory and a
+// config file next to the scan's own files would be read as the user's default.
 func DefaultConfigFilePath() string {
-	return filepath.Join(DefaultResumeFolderPath(), defaultConfigFileName)
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".config", "naabu", defaultConfigFileName)
 }
 
 // ResumeCfg contains the scan progression
