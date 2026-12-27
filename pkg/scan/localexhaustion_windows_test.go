@@ -27,5 +27,6 @@ func TestIsLocalDialFailureWinsock(t *testing.T) {
 	}
 	require.True(t, IsLocalDialFailure(dialErr(windows.WSAEADDRNOTAVAIL)), "source ports exhausted")
 	require.True(t, IsLocalDialFailure(dialErr(windows.WSAEACCES)), "permission denied")
+	require.True(t, IsLocalDialFailure(dialErr(windows.WSAENETUNREACH)), "no route to the address family: no probe left this machine")
 	require.False(t, IsLocalDialFailure(dialErr(windows.WSAECONNREFUSED)), "a closed port is not local loss")
 }

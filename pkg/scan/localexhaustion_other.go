@@ -15,3 +15,9 @@ func isPlatformAddrNotAvailable(error) bool {
 func isPlatformPermissionDenied(error) bool {
 	return false
 }
+
+// isPlatformUnreachable has no extra codes outside Windows, where the errno is
+// not the Winsock code a dial returns.
+func isPlatformUnreachable(error) bool {
+	return false
+}
