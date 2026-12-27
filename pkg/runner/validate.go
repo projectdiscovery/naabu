@@ -88,6 +88,20 @@ func (options *Options) ValidateOptions() error {
 		return fmt.Errorf("invalid tx-workers %d (valid range 0-256, 0 = default)", options.TxWorkers)
 	}
 
+	if options.Threads < 0 {
+		// A negative -c was clamped to an effectively unlimited worker pool by
+		// the sizedwaitgroup constructor, so a mistyped value raised concurrency
+		// instead of lowering it.
+		return fmt.Errorf("invalid threads %d (must be greater than zero, 0 = default)", options.Threads)
+	}
+
+	if options.Rate < 0 {
+		// The limiter stores its rate as a uint32, so a negative -rate wrapped to
+		// a near-infinite budget: a typo turned the rate limit off instead of
+		// being rejected.
+		return fmt.Errorf("invalid rate %d (must be greater than zero)", options.Rate)
+	}
+
 	if options.Rate == 0 {
 		return errkit.Wrap(errZeroValue, "rate")
 	} else if !privileges.IsPrivileged && !options.RateSet && options.Rate == DefaultRateSynScan {
