@@ -53,11 +53,23 @@ func validateConfigKeys(flagSet *goflags.FlagSet, path string) error {
 	return fmt.Errorf("unknown option(s) in config file %s: %s", path, strings.Join(reported, ", "))
 }
 
+// configSkippedFlags are registered flags that goflags will not take from a
+// config file. They are callbacks (-update/-up) and goflags does not say which
+// flags it skips, so they are named here: accepting one would pass this check and
+// then be dropped by the merge, which is exactly the silence it exists to end.
+var configSkippedFlags = map[string]struct{}{
+	"update": {},
+	"up":     {},
+}
+
 // knownConfigKeys returns every flag name a config file may use. Config keys are
 // the long names, which is what the command line accepts too.
 func knownConfigKeys(flagSet *goflags.FlagSet) map[string]struct{} {
 	known := make(map[string]struct{})
 	flagSet.CommandLine.VisitAll(func(f *flag.Flag) {
+		if _, skipped := configSkippedFlags[f.Name]; skipped {
+			return
+		}
 		known[f.Name] = struct{}{}
 	})
 	return known

@@ -69,3 +69,15 @@ func TestEditDistance(t *testing.T) {
 	require.Equal(t, 2, editDistance("rate", "rt"))
 	require.Equal(t, 3, editDistance("abc", "xyz"))
 }
+
+// -update is a callback flag, and goflags never takes it from a config file.
+// Accepting the key here would pass validation and then do nothing.
+func TestConfigCallbackFlagsAreNotConfigKeys(t *testing.T) {
+	flagSet := configTestFlagSet(t)
+	flagSet.CallbackVarP(func() {}, "update", "up", "update naabu")
+
+	err := validateConfigKeys(flagSet, writeConfig(t, "update: true\n"))
+	require.ErrorContains(t, err, "unknown option(s) in config file")
+	require.ErrorContains(t, err, "update")
+	require.NotContains(t, err.Error(), `did you mean "update"`, "a skipped flag must not be suggested either")
+}
