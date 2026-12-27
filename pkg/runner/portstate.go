@@ -118,9 +118,11 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResults *result.Result, allTCP, webTCP int) {
 	for _, targets := range [][]*net.IPNet{r.scanTargets4, r.scanTargets6} {
 		for _, target := range targets {
-			// The send phase sizes a target by its address count, which is 0 for
-			// an IPv6 /64 or wider: nothing was probed, so nothing is replayed.
-			if target == nil || mapcidr.AddressCountIpnet(target) == 0 {
+			// The send phase sizes a target by its address count in a signed
+			// 64-bit integer, so a range of 2^63 addresses or more overflows it
+			// and nothing is probed. Replaying such a target would report every
+			// address in it as filtered although no probe was sent.
+			if target == nil || !canReplayTarget(target) {
 				continue
 			}
 			stream, err := mapcidr.IPAddressesAsStream(target.String())
@@ -160,6 +162,15 @@ func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResult
 			}
 		}
 	}
+}
+
+// canReplayTarget reports whether the send phase could have probed this target,
+// which is what makes replaying its unanswered hosts meaningful. The send loop
+// counts a target's addresses in a signed 64-bit integer, so an IPv6 /64 counts
+// as zero and an IPv6 /65 or wider overflows to a negative number: in both cases
+// nothing is sent, and a replay would report ports that were never probed.
+func canReplayTarget(target *net.IPNet) bool {
+	return int64(mapcidr.AddressCountIpnet(target)) > 0
 }
 
 // recordUnknownCoverage remembers a host with at least one probe that never left
