@@ -91,6 +91,10 @@ type Runner struct {
 	// confirm. Their entry disappears from the result, so without this they look
 	// like hosts that answered nothing. See addUnansweredHosts.
 	verifyDroppedHosts sync.Map
+	// templatePorts are the scanner's shared port objects, named once in
+	// NewRunner. A result that owns its own ports is named as it arrives; these
+	// are skipped there so nothing shared is written mid-scan. See nameResultPorts.
+	templatePorts map[*port.Port]struct{}
 	// portStatesFor and portStatesCache memoize portStates for one result set,
 	// since the console, file and nmap outputs all need the same view.
 	portStatesMu    sync.Mutex
@@ -308,6 +312,10 @@ func NewRunner(options *Options) (*Runner, error) {
 	runner.options.ScanType = scanner.ScanType
 
 	runner.scanner.Ports = ports
+	// -sD names the ports before any probe is sent: the scanner shares these
+	// pointers with every host, so naming them later would race, and naming them
+	// here means every output format and the stored result carry the name.
+	runner.namePorts(runner.scanner.Ports)
 
 	if options.EnableProgressBar {
 		defaultOptions := &clistats.DefaultOptions
@@ -397,14 +405,20 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 	if r.options.ServiceVersion && r.scanner.ListenHandler.Phase.Is(scan.HostDiscovery) {
 		return
 	}
+	if !ipMatchesIpVersions(hostResult.IP, r.options.IPVersion...) {
+		return
+	}
+
+	// A result can own its ports rather than share the scanner's list: a raw SYN
+	// or UDP response, a passive source, an explicit host:port target. Those are
+	// named here, before the live output and the store see them.
+	r.nameResultPorts(hostResult.Ports)
+
 	// In --verify mode the results streamed during the scan are unverified. Drop
 	// them here (this also covers the raw SYN path, whose TCPResultWorker calls
 	// OnReceive unconditionally) so only the verified replay reaches stdout and the
 	// unique cache, keeping stdout consistent with the file output.
 	if r.options.Verify && !r.verifyReplay.Load() {
-		return
-	}
-	if !ipMatchesIpVersions(hostResult.IP, r.options.IPVersion...) {
 		return
 	}
 
@@ -519,6 +533,9 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 				data.Protocol = p.Protocol.String()
 				//nolint
 				data.TLS = p.TLS
+				// The live stream skipped the service fields, so a port named by
+				// -sV or -sD reached stdout without its name.
+				copyServiceFields(data, p.Service)
 				if r.options.JSON {
 					b, err := data.JSON(r.options.ExcludeOutputFields)
 					if err != nil {
@@ -548,11 +565,14 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 						}
 						_ = r.unique.Set(hostPort, struct{}{})
 					}
-					if r.options.OutputCDN && isCDNIP {
-						gologger.Silent().Msgf("%s [%s]\n", net.JoinHostPort(host, strconv.Itoa(p.Port)), cdnName)
-					} else {
-						gologger.Silent().Msgf("%s\n", net.JoinHostPort(host, strconv.Itoa(p.Port)))
+					line := net.JoinHostPort(host, strconv.Itoa(p.Port))
+					if serviceInfo := formatServiceInfo(p.Service); serviceInfo != "" {
+						line += " [" + serviceInfo + "]"
 					}
+					if r.options.OutputCDN && isCDNIP {
+						line += " [" + cdnName + "]"
+					}
+					gologger.Silent().Msgf("%s\n", line)
 				}
 			}
 		}
@@ -1536,6 +1556,7 @@ func (r *Runner) handleHostPort(ctx context.Context, host, payload string, p *po
 			r.scanner.ScanResults.AddClosedPort(host, p)
 		}
 		if open && err == nil {
+			r.nameResultPorts([]*port.Port{p})
 			r.scanner.ScanResults.AddPort(host, p)
 			// ignore OnReceive when verification is enabled
 			if r.options.Verify {
@@ -1794,7 +1815,9 @@ func (r *Runner) consumeServiceResults(resultCh <-chan fingerprint.StreamResult)
 		delete(r.fpHosts, key)
 		r.fpMu.Unlock()
 		if r.fpOutput && hr != nil {
-			hr.Ports[0].Service = sr.Service
+			if sr.Service != nil {
+				hr.Ports[0].Service = sr.Service
+			}
 			r.writeOutput(nil, hr)
 		}
 		if sr.Service == nil {
@@ -1861,6 +1884,9 @@ func (r *Runner) handleOutput(scanResults *result.Result) {
 // Callers serialize incremental writes through the fingerprint result consumer.
 func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostResult) {
 	incremental := completed != nil
+	if !incremental {
+		r.nameStoredResults(scanResults)
+	}
 	if incremental && completed.MacAddress == "" {
 		if ip := net.ParseIP(completed.IP); ip != nil && ip.IsPrivate() {
 			mac, cached := r.fpMACs[completed.IP]

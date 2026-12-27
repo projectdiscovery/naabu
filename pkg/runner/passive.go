@@ -213,6 +213,7 @@ func (r *Runner) addPassivePortList(ip string, passivePorts []*port.Port) {
 		return
 	}
 	for _, p := range filteredPorts {
+		r.nameResultPorts([]*port.Port{p})
 		r.scanner.ScanResults.AddPort(ip, p)
 		// ignore OnReceive when verification is enabled
 		if r.options.Verify {
