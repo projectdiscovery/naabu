@@ -362,9 +362,12 @@ func ParseOptions() *Options {
 		os.Exit(0)
 	}
 
-	if given := cfgFile; given == "" {
+	// The announcement waits until output is configured, so -silent suppresses it
+	// like every other informational line.
+	usedDefaultConfig := false
+	if cfgFile == "" {
 		if cfgFile = resolveConfigFile(""); cfgFile != "" {
-			gologger.Info().Msgf("Using config file: %s\n", cfgFile)
+			usedDefaultConfig = true
 		}
 	}
 	if cfgFile != "" {
@@ -436,6 +439,9 @@ func ParseOptions() *Options {
 	}
 	options.expandOutputAll()
 	options.configureOutput()
+	if usedDefaultConfig {
+		gologger.Info().Msgf("Using config file: %s\n", cfgFile)
+	}
 	// Show the user the banner
 	showBanner()
 
