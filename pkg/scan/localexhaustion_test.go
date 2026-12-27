@@ -17,6 +17,9 @@ func TestIsLocalExhaustion(t *testing.T) {
 	require.True(t, isLocalExhaustion(dialErr(syscall.EMFILE)), "open file limit reached")
 	require.False(t, isLocalExhaustion(dialErr(syscall.ECONNREFUSED)), "a closed port is not local loss")
 	require.False(t, isLocalExhaustion(nil))
+	require.True(t, IsLocalExhaustion(dialErr(syscall.EADDRNOTAVAIL)), "exported exhaustion check")
+	require.True(t, IsLocalExhaustion(dialErr(syscall.EMFILE)), "exported exhaustion check")
+	require.False(t, IsLocalExhaustion(nil))
 }
 
 func TestIsLocalDialFailure(t *testing.T) {
