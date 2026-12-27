@@ -430,7 +430,6 @@ func TestValidateRefusesImpossibleNumericOptions(t *testing.T) {
 		apply func(*Options)
 		want  string
 	}{
-		"negative threads":       {func(o *Options) { o.Threads = -1 }, "invalid -c -1 (must not be negative; 0 uses the default)"},
 		"negative retries":       {func(o *Options) { o.Retries = -2 }, "invalid -retries -2 (must not be negative; 0 uses the default)"},
 		"negative warm-up":       {func(o *Options) { o.WarmUpTime = -1 }, "invalid -warm-up-time -1 (must not be negative; 0 uses the default)"},
 		"negative max-runtime":   {func(o *Options) { o.MaxRuntime = -time.Second }, "invalid -max-runtime -1s (must not be negative; 0 means no limit)"},

@@ -96,9 +96,8 @@ func (options *Options) ValidateOptions() error {
 	if options.Threads == 0 {
 		options.Threads = DefaultThreadsNum
 	}
-	if options.Threads < 0 {
-		return fmt.Errorf("invalid -c %d (must not be negative; 0 uses the default)", options.Threads)
-	}
+	// A negative -c is refused by the check that lands with #1949; zero still
+	// means the default here so an Options built without flags validates.
 	if options.Retries == 0 {
 		options.Retries = DefaultRetriesSynScan
 	}
