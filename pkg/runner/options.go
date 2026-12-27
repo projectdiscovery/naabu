@@ -303,7 +303,7 @@ func ParseOptions() *Options {
 	)
 
 	flagSet.CreateGroup("services-discovery", "Services-Discovery",
-		flagSet.BoolVarP(&options.ServiceDiscovery, "service-discovery", "sD", false, "Service Discovery"),
+		flagSet.BoolVarP(&options.ServiceDiscovery, "service-discovery", "sD", false, "display the service name for open ports"),
 		flagSet.BoolVarP(&options.ServiceVersion, "service-version", "sV", false, "Service Version"),
 		flagSet.BoolVar(&options.ServiceVersionFast, "sV-fast", false, "only probe port-hinted services (faster)"),
 		flagSet.DurationVar(&options.ServiceVersionTimeout, "sV-timeout", 5*time.Second, "timeout for service version probes"),

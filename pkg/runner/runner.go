@@ -19,12 +19,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/projectdiscovery/gcache"
 	"github.com/miekg/dns"
 	"github.com/pkg/errors"
 	"github.com/projectdiscovery/blackrock"
 	"github.com/projectdiscovery/clistats"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
+	"github.com/projectdiscovery/gcache"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/mapcidr"
 	"github.com/projectdiscovery/naabu/v2/pkg/fingerprint"
@@ -380,6 +380,9 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 	if !ipMatchesIpVersions(hostResult.IP, r.options.IPVersion...) {
 		return
 	}
+	// -sD names the ports before the live output below writes them, so the console
+	// and the streamed JSON/CSV carry the same service the final output does.
+	r.applyServiceNames(hostResult)
 
 	dt, err := r.hostsForIP(hostResult.IP)
 	if err != nil {
@@ -492,6 +495,9 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 				data.Protocol = p.Protocol.String()
 				//nolint
 				data.TLS = p.TLS
+				// The live stream skipped the service fields, so a port named by
+				// -sV or -sD reached stdout without its name.
+				copyServiceFields(data, p.Service)
 				if r.options.JSON {
 					b, err := data.JSON(r.options.ExcludeOutputFields)
 					if err != nil {
@@ -521,11 +527,14 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 						}
 						_ = r.unique.Set(hostPort, struct{}{})
 					}
-					if r.options.OutputCDN && isCDNIP {
-						gologger.Silent().Msgf("%s [%s]\n", net.JoinHostPort(host, strconv.Itoa(p.Port)), cdnName)
-					} else {
-						gologger.Silent().Msgf("%s\n", net.JoinHostPort(host, strconv.Itoa(p.Port)))
+					line := net.JoinHostPort(host, strconv.Itoa(p.Port))
+					if serviceInfo := formatServiceInfo(p.Service); serviceInfo != "" {
+						line += " [" + serviceInfo + "]"
 					}
+					if r.options.OutputCDN && isCDNIP {
+						line += " [" + cdnName + "]"
+					}
+					gologger.Silent().Msgf("%s\n", line)
 				}
 			}
 		}
@@ -1778,6 +1787,9 @@ func (r *Runner) handleOutput(scanResults *result.Result) {
 // Callers serialize incremental writes through the fingerprint result consumer.
 func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostResult) {
 	incremental := completed != nil
+	// -sD names the port before any format sees it, so text, JSON, CSV and the
+	// nmap XML all report the same service.
+	r.applyServiceNames(completed)
 	if incremental && completed.MacAddress == "" {
 		if ip := net.ParseIP(completed.IP); ip != nil && ip.IsPrivate() {
 			mac, cached := r.fpMACs[completed.IP]
@@ -1871,6 +1883,7 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 			hosts = scanResults.GetIPsPorts()
 		}
 		for hostResult := range hosts {
+			r.applyServiceNames(hostResult)
 			dt, err := r.hostsForIP(hostResult.IP)
 			if err != nil {
 				continue
