@@ -68,6 +68,10 @@ type Runner struct {
 	// countFiltered is set when -port-state can derive filtered ports; see
 	// enableFilteredCount.
 	countFiltered bool
+	// templatePorts are the scanner's shared port objects, named once in
+	// NewRunner. A result that owns its own ports is named as it arrives; these
+	// are skipped there so nothing shared is written mid-scan. See nameResultPorts.
+	templatePorts map[*port.Port]struct{}
 	// portStatesFor and portStatesCache memoize portStates for one result set,
 	// since the console, file and nmap outputs all need the same view.
 	portStatesMu    sync.Mutex
@@ -280,6 +284,7 @@ func NewRunner(options *Options) (*Runner, error) {
 	runner.scanner = scanner
 	runner.options.ScanType = scanner.ScanType
 
+	runner.templatePorts = make(map[*port.Port]struct{}, len(ports))
 	runner.scanner.Ports = ports
 	// -sD names the ports before any probe is sent: the scanner shares these
 	// pointers with every host, so naming them later would race, and naming them
@@ -384,6 +389,11 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 	if !ipMatchesIpVersions(hostResult.IP, r.options.IPVersion...) {
 		return
 	}
+
+	// A result can own its ports rather than share the scanner's list: a raw SYN
+	// or UDP response, a passive source, an explicit host:port target. Those are
+	// named here, before the live output and the store see them.
+	r.nameResultPorts(hostResult.Ports)
 
 	dt, err := r.hostsForIP(hostResult.IP)
 	if err != nil {

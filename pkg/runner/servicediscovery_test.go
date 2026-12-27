@@ -129,3 +129,25 @@ func atoiOrZero(s string) int {
 	}
 	return n
 }
+
+// A raw SYN response, a passive source and an explicit host:port target each
+// hand the runner a port the scanner's list does not hold, so naming that list
+// in NewRunner left those results unnamed. The runner names them as they arrive.
+func TestServiceDiscoveryNamesResultOwnedPorts(t *testing.T) {
+	r := newConnectRunner(t)
+	r.options.ServiceDiscovery = true
+
+	shared := &port.Port{Port: 80, Protocol: protocol.TCP}
+	r.namePorts([]*port.Port{shared})
+	require.Equal(t, "http", shared.Service.Name)
+
+	fresh := &port.Port{Port: 22, Protocol: protocol.TCP}
+	r.nameResultPorts([]*port.Port{shared, fresh, nil})
+
+	require.Equal(t, "ssh", fresh.Service.Name, "a port the result owns is named as it arrives")
+	require.Equal(t, "http", shared.Service.Name)
+
+	unnamed := &port.Port{Port: 64999, Protocol: protocol.TCP}
+	r.nameResultPorts([]*port.Port{unnamed})
+	require.Nil(t, unnamed.Service)
+}

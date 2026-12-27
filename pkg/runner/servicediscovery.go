@@ -65,16 +65,44 @@ func (r *Runner) namePorts(ports []*port.Port) {
 		return
 	}
 	for _, p := range ports {
-		if p == nil || (p.Service != nil && p.Service.Name != "") {
-			continue
+		r.namePort(p)
+		if p != nil {
+			r.templatePorts[p] = struct{}{}
 		}
-		name := serviceName(p)
-		if name == "" {
-			continue
-		}
-		if p.Service == nil {
-			p.Service = &port.Service{}
-		}
-		p.Service.Name = name
 	}
+}
+
+// nameResultPorts names the ports a result owns, which are the ones the scan did
+// not take from the shared template list: a raw SYN or raw UDP response, a
+// passive source, an explicit host:port target. The template ports are already
+// named once in NewRunner and are skipped here, so nothing shared is written
+// while scans are in flight.
+func (r *Runner) nameResultPorts(ports []*port.Port) {
+	if !r.options.ServiceDiscovery {
+		return
+	}
+	for _, p := range ports {
+		if p == nil {
+			continue
+		}
+		if _, shared := r.templatePorts[p]; shared {
+			continue
+		}
+		r.namePort(p)
+	}
+}
+
+// namePort fills one port's name from the table, keeping an identified service.
+func (r *Runner) namePort(p *port.Port) {
+	if p == nil || (p.Service != nil && p.Service.Name != "") {
+		return
+	}
+	name := serviceName(p)
+	if name == "" {
+		return
+	}
+	if p.Service == nil {
+		p.Service = &port.Service{}
+	}
+	p.Service.Name = name
 }
