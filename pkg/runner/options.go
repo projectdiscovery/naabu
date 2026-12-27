@@ -486,6 +486,13 @@ func ParseOptions() *Options {
 			setFlags[name] = struct{}{}
 		}
 	}
+	// flagSet.Parse merges the default config file on its own, without -config,
+	// so its keys count as user-supplied too.
+	if defaultCfg, err := flagSet.GetConfigFilePath(); err == nil {
+		for _, name := range configFileKeys(defaultCfg) {
+			setFlags[name] = struct{}{}
+		}
+	}
 	options.applyTimingTemplate(setFlags)
 	if _, ok := setFlags["seed"]; ok {
 		options.SeedSet = true

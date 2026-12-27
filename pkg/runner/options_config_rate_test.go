@@ -94,3 +94,37 @@ func TestEnableMetricsIgnoresPassiveMode(t *testing.T) {
 		require.False(t, options.EnableProgressBar, "metrics were enabled for a stream-backed mode")
 	}
 }
+
+// flagSet.Parse merges the default config file without -config, so its keys
+// must reach the template, seed and metrics checks as well.
+func TestParseOptionsDefaultConfigFileKeysAreHonoured(t *testing.T) {
+	origArgs := os.Args
+	defer func() { os.Args = origArgs }()
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+	configDir, err := os.UserConfigDir()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(configDir, "naabu"), 0o755))
+	cfg := filepath.Join(configDir, "naabu", "config.yaml")
+	require.NoError(t, os.WriteFile(cfg, []byte("rate: 5\nretries: 1\nseed: 42\nmetrics-port: 9000\n"), 0o600))
+
+	os.Args = []string{"naabu", "-duc", "-silent", "-host", "1.1.1.1", "-p", "80"}
+	options := ParseOptions()
+
+	require.Equal(t, 5, options.Rate, "the rate from the default config file was overwritten")
+	require.Equal(t, 1, options.Retries, "the retries from the default config file were overwritten")
+	require.True(t, options.SeedSet, "a seed from the default config file was ignored")
+	require.True(t, options.EnableProgressBar, "a metrics port from the default config file left the endpoint off")
+}
+
+// The generated default config is made of commented-out keys, which must not
+// count as supplied.
+func TestConfigFileKeysSkipsCommentsAndNestedLines(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config.yaml")
+	data := "# rate: 5\n\nretries: 1\r\n  nested: x\n- item\nseed: 42 # trailing\n"
+	require.NoError(t, os.WriteFile(cfg, []byte(data), 0o600))
+	require.Equal(t, []string{"retries", "seed"}, configFileKeys(cfg))
+}
