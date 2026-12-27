@@ -2,7 +2,9 @@ package runner
 
 import (
 	"net"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
@@ -15,7 +17,7 @@ import (
 // is the one case the flag exists for: a firewall that drops every probe.
 func TestPortStatesReportsFullyFilteredHost(t *testing.T) {
 	r := newConnectRunner(t)
-	r.countFiltered = true
+	r.countFiltered.Store(true)
 	r.scanFinished.Store(true)
 	r.options.PortState = true
 	r.options.IPVersion = []string{"4"}
@@ -38,7 +40,7 @@ func TestPortStatesReportsFullyFilteredHost(t *testing.T) {
 // the closed ports recorded for it.
 func TestPortStatesKeepsAnsweredHosts(t *testing.T) {
 	r := newConnectRunner(t)
-	r.countFiltered = true
+	r.countFiltered.Store(true)
 	r.scanFinished.Store(true)
 	r.options.PortState = true
 	r.options.IPVersion = []string{"4"}
@@ -68,7 +70,7 @@ func TestPortStatesKeepsAnsweredHosts(t *testing.T) {
 // its remaining ports were never sent.
 func TestPortStatesSkippedHostStaysUnknown(t *testing.T) {
 	r := newConnectRunner(t)
-	r.countFiltered = true
+	r.countFiltered.Store(true)
 	r.scanFinished.Store(true)
 	r.options.PortState = true
 	r.options.IPVersion = []string{"4"}
@@ -97,7 +99,7 @@ func TestPortStatesSkippedHostStaysUnknown(t *testing.T) {
 // filtered on every configured port.
 func TestPortStatesIncompleteScanReportsNoFilteredHosts(t *testing.T) {
 	r := newConnectRunner(t)
-	r.countFiltered = true
+	r.countFiltered.Store(true)
 	r.options.PortState = true
 	r.options.IPVersion = []string{"4"}
 	r.scanner.Ports = []*port.Port{{Port: 80, Protocol: protocol.TCP}}
@@ -126,7 +128,7 @@ func TestPortStatesResumedCheckpointUnknown(t *testing.T) {
 	r.options.ResumeCfg = &ResumeCfg{Index: 64, Seed: 1234, resumed: true}
 	r.enableFilteredCount(nil)
 
-	require.False(t, r.countFiltered, "a run that skipped hosts cannot count filtered ports")
+	require.False(t, r.countFiltered.Load(), "a run that skipped hosts cannot count filtered ports")
 
 	r.scanFinished.Store(true)
 	r.options.IPVersion = []string{"4"}
@@ -143,7 +145,7 @@ func TestPortStatesResumedCheckpointUnknown(t *testing.T) {
 // not tested, so its ports are unknown rather than filtered.
 func TestPortStatesLocalFailureHostUnknown(t *testing.T) {
 	r := newConnectRunner(t)
-	r.countFiltered = true
+	r.countFiltered.Store(true)
 	r.scanFinished.Store(true)
 	r.options.PortState = true
 	r.options.IPVersion = []string{"4"}
@@ -168,14 +170,14 @@ func TestPortStatesResumedRetryUnknown(t *testing.T) {
 	r.options.ResumeCfg = &ResumeCfg{Retry: 1, resumed: true}
 	r.enableFilteredCount(nil)
 
-	require.False(t, r.countFiltered, "a resumed run cannot count filtered ports")
+	require.False(t, r.countFiltered.Load(), "a resumed run cannot count filtered ports")
 }
 
 // --verify drops the open ports it could not confirm, which removes the host
 // from the result. It answered, so it must not be reported as filtered.
 func TestPortStatesVerifyDroppedHostUnknown(t *testing.T) {
 	r := newConnectRunner(t)
-	r.countFiltered = true
+	r.countFiltered.Store(true)
 	r.scanFinished.Store(true)
 	r.options.PortState = true
 	r.options.IPVersion = []string{"4"}
@@ -196,7 +198,7 @@ func TestPortStatesVerifyDroppedHostUnknown(t *testing.T) {
 // memoized view has to be dropped with the other per-enumeration state.
 func TestResetPortStatesCache(t *testing.T) {
 	r := newConnectRunner(t)
-	r.countFiltered = true
+	r.countFiltered.Store(true)
 	r.scanFinished.Store(true)
 	r.options.PortState = true
 	r.options.IPVersion = []string{"4"}
@@ -220,7 +222,7 @@ func TestPortStatesSDKCheckpointUnknown(t *testing.T) {
 	r.options.PortState = true
 	r.options.ResumeCfg = &ResumeCfg{Index: 32}
 	r.enableFilteredCount(nil)
-	require.False(t, r.countFiltered, "an index set by hand skips hosts too")
+	require.False(t, r.countFiltered.Load(), "an index set by hand skips hosts too")
 
 	r2, err := NewRunner(&Options{
 		Host:      []string{"192.0.2.1"},
@@ -233,14 +235,14 @@ func TestPortStatesSDKCheckpointUnknown(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r2.Close() })
 	r2.enableFilteredCount(nil)
-	require.False(t, r2.countFiltered, "a retry already behind the run skips whole passes")
+	require.False(t, r2.countFiltered.Load(), "a retry already behind the run skips whole passes")
 }
 
 // A raw SYN that fails to send was consumed without reaching the target, so the
 // host's coverage is unknown and it keeps no derived count.
 func TestPortStatesFailedSendIsUnknownCoverage(t *testing.T) {
 	r := newConnectRunner(t)
-	r.countFiltered = true
+	r.countFiltered.Store(true)
 	r.scanFinished.Store(true)
 	r.options.PortState = true
 	r.options.IPVersion = []string{"4"}
@@ -275,4 +277,50 @@ func TestUnknownCoverageOnlyRecordedForPortState(t *testing.T) {
 	r2.enableFilteredCount(nil)
 	r2.recordUnknownCoverage("192.0.2.3")
 	require.True(t, r2.hadUnknownProbes("192.0.2.3"))
+}
+
+// The send phase gets an address count of 0 for an IPv6 /64 or wider, so it
+// probes nothing there. The replay must skip such a target at once instead of
+// walking every address in it.
+func TestPortStatesSkipsTargetWithZeroAddressCount(t *testing.T) {
+	r := newConnectRunner(t)
+	r.countFiltered.Store(true)
+	r.scanFinished.Store(true)
+	r.options.PortState = true
+	r.options.IPVersion = []string{"6"}
+	r.scanner.Ports = []*port.Port{{Port: 80, Protocol: protocol.TCP}}
+
+	_, network, err := net.ParseCIDR("2001:db8::/64")
+	require.NoError(t, err)
+	r.scanTargets6 = []*net.IPNet{network}
+
+	done := make(chan map[string]hostPortStates, 1)
+	go func() { done <- r.computePortStates(result.NewResult()) }()
+	select {
+	case states := <-done:
+		require.Empty(t, states, "no probe was sent to the /64, so no host is reported")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the replay walked the /64 instead of skipping it")
+	}
+}
+
+// The raw SYN drop hook runs on the transport worker while RunEnumeration
+// decides whether filtered counts are derived. Run with -race.
+func TestRecordUnknownCoverageWhileEnablingFilteredCount(t *testing.T) {
+	r := newConnectRunner(t)
+	r.options.PortState = true
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			r.recordUnknownCoverage("192.0.2.1")
+		}
+	}()
+	for i := 0; i < 100; i++ {
+		r.enableFilteredCount(nil)
+	}
+	wg.Wait()
+	require.True(t, r.countFiltered.Load())
 }

@@ -66,8 +66,9 @@ type Runner struct {
 	streamChannel  chan Target
 	excludedIpsNP  *networkpolicy.NetworkPolicy
 	// countFiltered is set when -port-state can derive filtered ports; see
-	// enableFilteredCount.
-	countFiltered bool
+	// enableFilteredCount. It is atomic because the raw SYN drop hook reads it
+	// from the transport worker while RunEnumeration sets it.
+	countFiltered atomic.Bool
 	// scanTargets4/scanTargets6 are the probed targets of the current scan, used
 	// by -port-state to report hosts that never answered. See enableFilteredCount.
 	scanTargets4, scanTargets6 []*net.IPNet
@@ -592,6 +593,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 	// A reused Runner must not carry the previous scan's completion state: a
 	// finished scan of its own derives filtered counts, an interrupted one does not.
 	r.scanFinished.Store(false)
+	r.countFiltered.Store(false)
 	r.unknownCoverage.Clear()
 	r.verifyDroppedHosts.Clear()
 	// A raw SYN dropped before it left this machine (IPv6, or IPv4 off the fast
@@ -916,7 +918,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 		// probe went unanswered: such a host never enters the result, so it had no
 		// closed port to seed it and its filtered count was never reported. Only
 		// kept when a filtered count can be derived, since nothing else reads them.
-		if r.countFiltered {
+		if r.countFiltered.Load() {
 			r.scanTargets4, r.scanTargets6 = targetsV4, targetsv6
 		} else {
 			r.scanTargets4, r.scanTargets6 = nil, nil
@@ -1386,7 +1388,7 @@ func (r *Runner) ConnectVerification() {
 				limiter.Take()
 				results = append(results, r.scanner.ConnectVerify(hostResult.IP, []*port.Port{p})...)
 			}
-			if len(results) < len(hostResult.Ports) && r.countFiltered {
+			if len(results) < len(hostResult.Ports) && r.countFiltered.Load() {
 				// Verification did not confirm every open port, so this host's
 				// coverage is unknown: -port-state must not call it filtered.
 				r.verifyDroppedHosts.Store(hostResult.IP, struct{}{})

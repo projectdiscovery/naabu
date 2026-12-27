@@ -50,10 +50,10 @@ func (r *Runner) enableFilteredCount(targetsWithPort []string) {
 		resumed = resumed || r.options.ResumeCfg.resumed || r.options.ResumeCfg.Index != 0
 		r.options.ResumeCfg.RUnlock()
 	}
-	r.countFiltered = r.options.PortState && !r.options.SmartScan && len(targetsWithPort) == 0 && r.options.ShardTotal <= 1 &&
+	r.countFiltered.Store(r.options.PortState && !r.options.SmartScan && len(targetsWithPort) == 0 && r.options.ShardTotal <= 1 &&
 		// Through a proxy a failed dial cannot be told from a dead proxy, so
 		// every target would look silent.
-		r.options.Proxy == "" && !resumed
+		r.options.Proxy == "" && !resumed)
 }
 
 // portStates returns the -port-state view of every host with an open or
@@ -78,7 +78,7 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 	}
 	// A scan that did not run to completion leaves targets unprobed; replaying
 	// them would report ports that were never sent as filtered.
-	if !r.countFiltered || !r.scanFinished.Load() {
+	if !r.countFiltered.Load() || !r.scanFinished.Load() {
 		return states
 	}
 	openCounts := scanResults.GetTCPPortCounts()
@@ -118,7 +118,9 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResults *result.Result, allTCP, webTCP int) {
 	for _, targets := range [][]*net.IPNet{r.scanTargets4, r.scanTargets6} {
 		for _, target := range targets {
-			if target == nil {
+			// The send phase sizes a target by its address count, which is 0 for
+			// an IPv6 /64 or wider: nothing was probed, so nothing is replayed.
+			if target == nil || mapcidr.AddressCountIpnet(target) == 0 {
 				continue
 			}
 			stream, err := mapcidr.IPAddressesAsStream(target.String())
@@ -164,7 +166,7 @@ func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResult
 // this machine. Without a derived filtered count nothing reads the record, so it
 // is not kept.
 func (r *Runner) recordUnknownCoverage(ip string) {
-	if !r.countFiltered {
+	if !r.countFiltered.Load() {
 		return
 	}
 	r.unknownCoverage.Store(ip, struct{}{})
