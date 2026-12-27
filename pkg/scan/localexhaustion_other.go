@@ -11,3 +11,7 @@ func isPlatformExhaustion(error) bool {
 func isPlatformAddrNotAvailable(error) bool {
 	return false
 }
+
+func isPlatformPermissionDenied(error) bool {
+	return false
+}

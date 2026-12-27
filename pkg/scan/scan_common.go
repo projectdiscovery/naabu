@@ -84,6 +84,9 @@ type ListenHandler struct {
 	// ReportClosed forwards port scan resets to TcpChan. Off by default: on a
 	// typical scan most ports are closed, and their resets would flood it.
 	ReportClosed bool
+	// OnSynDrop is told about each raw SYN probe dropped before it left this
+	// machine. It belongs to the scan that owns the handler.
+	OnSynDrop func(ip string)
 }
 
 func NewListenHandler() *ListenHandler {

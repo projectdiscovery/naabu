@@ -26,6 +26,17 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+// synDropped tells the handler's OnSynDrop hook about a raw SYN probe that was
+// dropped before it left this machine (no route, no source address, no socket,
+// or a failed send). Only SYN probes matter: they are the ones -port-state
+// counts. The hook lives on the handler, so concurrent scans stay separate.
+func synDropped(lh *ListenHandler, ip string, flag PkgFlag) {
+	if flag != Syn || lh == nil || lh.OnSynDrop == nil {
+		return
+	}
+	lh.OnSynDrop(ip)
+}
+
 // State determines the internal scan state
 type State int
 

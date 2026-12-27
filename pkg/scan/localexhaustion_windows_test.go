@@ -20,3 +20,12 @@ func TestIsLocalExhaustionWinsock(t *testing.T) {
 	require.True(t, isLocalExhaustion(dialErr(windows.WSAENOBUFS)), "no buffer space")
 	require.False(t, isLocalExhaustion(dialErr(windows.WSAECONNREFUSED)), "a closed port is not local loss")
 }
+
+func TestIsLocalDialFailureWinsock(t *testing.T) {
+	dialErr := func(errno error) error {
+		return &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connectex", errno)}
+	}
+	require.True(t, IsLocalDialFailure(dialErr(windows.WSAEADDRNOTAVAIL)), "source ports exhausted")
+	require.True(t, IsLocalDialFailure(dialErr(windows.WSAEACCES)), "permission denied")
+	require.False(t, IsLocalDialFailure(dialErr(windows.WSAECONNREFUSED)), "a closed port is not local loss")
+}

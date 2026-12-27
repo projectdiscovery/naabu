@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
+	"net"
 	"os"
 	"sort"
 	"time"
 
 	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/mapcidr"
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
 	"github.com/projectdiscovery/naabu/v2/pkg/result"
@@ -38,7 +40,20 @@ type hostPortStates struct {
 // probe only their own port and a shard probes a slice of the (host, port)
 // space, so any of them would make the count wrong.
 func (r *Runner) enableFilteredCount(targetsWithPort []string) {
-	r.countFiltered = r.options.PortState && !r.options.SmartScan && len(targetsWithPort) == 0 && r.options.ShardTotal <= 1
+	// A resumed run starts from a checkpoint and never probes the hosts or the
+	// retries before it, and the checkpoint carries no earlier answers: a host it
+	// skipped would look silent. Both ways a checkpoint can be set are checked,
+	// because an SDK caller can fill ResumeCfg directly instead of loading a file.
+	resumed := r.startedAtCheckpoint
+	if r.options.ResumeCfg != nil {
+		r.options.ResumeCfg.RLock()
+		resumed = resumed || r.options.ResumeCfg.resumed || r.options.ResumeCfg.Index != 0
+		r.options.ResumeCfg.RUnlock()
+	}
+	r.countFiltered.Store(r.options.PortState && !r.options.SmartScan && len(targetsWithPort) == 0 && r.options.ShardTotal <= 1 &&
+		// Through a proxy a failed dial cannot be told from a dead proxy, so
+		// every target would look silent.
+		r.options.Proxy == "" && !resumed)
 }
 
 // portStates returns the -port-state view of every host with an open or
@@ -61,7 +76,9 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 	for ip, ports := range scanResults.GetClosedPorts() {
 		states[ip] = hostPortStates{closed: sortedPorts(ports), filtered: -1}
 	}
-	if !r.countFiltered {
+	// A scan that did not run to completion leaves targets unprobed; replaying
+	// them would report ports that were never sent as filtered.
+	if !r.countFiltered.Load() || !r.scanFinished.Load() {
 		return states
 	}
 	openCounts := scanResults.GetTCPPortCounts()
@@ -71,10 +88,12 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 		}
 	}
 	allTCP, webTCP := r.probedTCPPorts()
+	r.addUnansweredHosts(states, scanResults, allTCP, webTCP)
 	for ip, s := range states {
-		// -port-threshold stops probing a host early, so its silent ports
-		// were not all probed.
-		if scanResults.HasSkipped(ip) {
+		// -port-threshold stops probing a host early and a local dial failure
+		// means the probe never left this machine, so neither host was tested on
+		// every port and neither gets a count.
+		if scanResults.HasSkipped(ip) || r.hadUnknownProbes(ip) {
 			continue
 		}
 		probed := allTCP
@@ -88,6 +107,89 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 		}
 	}
 	return states
+}
+
+// addUnansweredHosts records every probed host that produced no answer at all as
+// fully filtered. A host that answers nothing never reaches the result, so
+// without this its filtered ports were the one case -port-state stayed silent
+// about: a firewall that drops every probe is exactly that host. It re-streams
+// the targets instead of holding them in a separate list, so only the reported
+// host states are kept.
+func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResults *result.Result, allTCP, webTCP int) {
+	for _, targets := range [][]*net.IPNet{r.scanTargets4, r.scanTargets6} {
+		for _, target := range targets {
+			// The send phase sizes a target by its address count, which is 0 for
+			// an IPv6 /64 or wider: nothing was probed, so nothing is replayed.
+			if target == nil || mapcidr.AddressCountIpnet(target) == 0 {
+				continue
+			}
+			stream, err := mapcidr.IPAddressesAsStream(target.String())
+			if err != nil {
+				continue
+			}
+			for ip := range stream {
+				if _, seen := states[ip]; seen {
+					continue
+				}
+				if r.isExcluded(ip) || !ipMatchesIpVersions(ip, r.options.IPVersion...) {
+					continue
+				}
+				probed := allTCP
+				// Port 0 passes only for hosts the CDN rule leaves unrestricted.
+				if !r.canIScanIfCDN(ip, &port.Port{}) {
+					probed = webTCP
+				}
+				if probed == 0 {
+					continue
+				}
+				// -port-threshold stops probing a host early. --verify can then
+				// drop the open port that would have seeded it here, and its
+				// remaining ports were never probed: leave the count unknown
+				// rather than calling every one of them filtered.
+				if scanResults.HasSkipped(ip) {
+					states[ip] = hostPortStates{filtered: -1}
+					continue
+				}
+				// A probe that failed on this machine never reached the target,
+				// so this host was not tested either.
+				if r.hadUnknownProbes(ip) {
+					states[ip] = hostPortStates{filtered: -1}
+					continue
+				}
+				states[ip] = hostPortStates{filtered: probed}
+			}
+		}
+	}
+}
+
+// recordUnknownCoverage remembers a host with at least one probe that never left
+// this machine. Without a derived filtered count nothing reads the record, so it
+// is not kept.
+func (r *Runner) recordUnknownCoverage(ip string) {
+	if !r.countFiltered.Load() {
+		return
+	}
+	r.unknownCoverage.Store(ip, struct{}{})
+}
+
+// hadUnknownProbes reports whether this host's ports were not all tested: a
+// probe failed on this machine instead of reaching it, or --verify did not
+// confirm the ports that answered.
+func (r *Runner) hadUnknownProbes(ip string) bool {
+	if _, failed := r.unknownCoverage.Load(ip); failed {
+		return true
+	}
+	_, dropped := r.verifyDroppedHosts.Load(ip)
+	return dropped
+}
+
+// resetPortStatesCache drops the memoized view so the next enumeration computes
+// its own counts instead of reusing the previous scan's.
+func (r *Runner) resetPortStatesCache() {
+	r.portStatesMu.Lock()
+	defer r.portStatesMu.Unlock()
+	r.portStatesFor = nil
+	r.portStatesCache = nil
 }
 
 // probedTCPPorts counts the tcp ports in the scan list, and those of them a

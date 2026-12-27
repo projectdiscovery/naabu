@@ -39,6 +39,7 @@ func portRange(from, to int) []int {
 func TestPortStatesCountsFiltered(t *testing.T) {
 	runner := newConnectRunner(t)
 	runner.options.PortState = true
+	runner.scanFinished.Store(true)
 	runner.scanner.Ports = append(tcpPorts(22, 80, 443, 8080), &port.Port{Port: 53, Protocol: protocol.UDP})
 	runner.enableFilteredCount(nil)
 
@@ -62,11 +63,18 @@ func TestPortStatesFilteredUnknown(t *testing.T) {
 		"smart scan":      func(r *Runner) { r.options.SmartScan = true; r.enableFilteredCount(nil) },
 		"ip:port targets": func(r *Runner) { r.enableFilteredCount([]string{"203.0.113.7:80"}) },
 		"shard":           func(r *Runner) { r.options.ShardTotal = 2; r.enableFilteredCount(nil) },
+		"proxy":           func(r *Runner) { r.options.Proxy = "socks5://127.0.0.1:1080"; r.enableFilteredCount(nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			runner := newConnectRunner(t)
 			runner.options.PortState = true
 			setup(runner)
+
+			// A replay would add every probed target, so give it some.
+			_, network, err := net.ParseCIDR("203.0.113.0/29")
+			require.NoError(t, err)
+			runner.scanTargets4 = []*net.IPNet{network}
+			runner.scanFinished.Store(true)
 
 			res := result.NewResult()
 			res.AddPort("203.0.113.7", &port.Port{Port: 80, Protocol: protocol.TCP})
@@ -110,6 +118,19 @@ func TestWriteNmapXMLPortStates(t *testing.T) {
 	require.Equal(t, "reset", collapsed.Status.Reason)
 	require.Empty(t, collapsed.Ports.Ports)
 	require.Equal(t, []xmlExtraPorts{newXMLExtraPorts("closed", "reset", collapseThreshold+1)}, collapsed.Ports.Extra)
+}
+
+func TestWriteNmapXMLFilteredOnlyHostReason(t *testing.T) {
+	hosts := []nmapHostData{{ip: "203.0.113.9", filtered: 2}}
+	var buf bytes.Buffer
+	start := time.Unix(1_700_000_000, 0)
+	require.NoError(t, writeNmapXML(&buf, hosts, ConnectScan, start, start.Add(time.Second)))
+
+	var run xmlRun
+	require.NoError(t, xml.Unmarshal(buf.Bytes(), &run))
+	require.Len(t, run.Hosts, 1)
+	require.Equal(t, "no-response", run.Hosts[0].Status.Reason)
+	require.Equal(t, []xmlExtraPorts{newXMLExtraPorts("filtered", "no-response", 2)}, run.Hosts[0].Ports.Extra)
 }
 
 func TestWriteGreppablePortStates(t *testing.T) {

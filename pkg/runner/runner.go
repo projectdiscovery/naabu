@@ -66,8 +66,32 @@ type Runner struct {
 	streamChannel  chan Target
 	excludedIpsNP  *networkpolicy.NetworkPolicy
 	// countFiltered is set when -port-state can derive filtered ports; see
-	// enableFilteredCount.
-	countFiltered bool
+	// enableFilteredCount. It is atomic because the raw SYN drop hook reads it
+	// from the transport worker while RunEnumeration sets it.
+	countFiltered atomic.Bool
+	// scanTargets4/scanTargets6 are the probed targets of the current scan, used
+	// by -port-state to report hosts that never answered. See enableFilteredCount.
+	scanTargets4, scanTargets6 []*net.IPNet
+	// scanFinished is set when the send phase reached its end with the budget
+	// intact, so every target was probed. It stays clear for an interrupted scan,
+	// one cut short by -max-runtime, and one that resumed past a checkpoint; in
+	// those cases -port-state reports no derived filtered counts, because a
+	// target that was never probed is not a target that stayed silent. See
+	// computePortStates.
+	scanFinished atomic.Bool
+	// unknownCoverage holds the hosts with at least one probe that provably never
+	// left this machine: a dial that failed locally (no sockets, no permission)
+	// or a raw send that errored. Their ports were not all tested, so they keep
+	// an unknown filtered count. See addUnansweredHosts.
+	unknownCoverage sync.Map
+	// startedAtCheckpoint is true when this runner was built from a resume file
+	// with a retry already behind it, which means the passes before it were never
+	// probed here. See enableFilteredCount.
+	startedAtCheckpoint bool
+	// verifyDroppedHosts holds the hosts whose open ports --verify did not
+	// confirm. Their entry disappears from the result, so without this they look
+	// like hosts that answered nothing. See addUnansweredHosts.
+	verifyDroppedHosts sync.Map
 	// templatePorts are the scanner's shared port objects, named once in
 	// NewRunner. A result that owns its own ports is named as it arrives; these
 	// are skipped there so nothing shared is written mid-scan. See nameResultPorts.
@@ -161,6 +185,9 @@ func NewRunner(options *Options) (*Runner, error) {
 	if options.ResumeCfg == nil {
 		options.ResumeCfg = NewResumeCfg()
 	}
+	// Snapshot the checkpoint now: the retry counter is updated as passes run, so
+	// reading it later cannot tell a resumed run from a fresh one.
+	startedAtCheckpoint := options.ResumeCfg.Retry > 0
 	if options.Threads == 0 {
 		options.Threads = DefaultThreadsNum
 	}
@@ -171,7 +198,8 @@ func NewRunner(options *Options) (*Runner, error) {
 		options.DnsOrder = "l"
 	}
 	runner := &Runner{
-		options: options,
+		options:             options,
+		startedAtCheckpoint: startedAtCheckpoint,
 	}
 	runner.enqueueRaw = runner.enqueueOnScanner
 
@@ -568,6 +596,20 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 	// header and does not suppress IP:port pairs seen in a previous scan.
 	r.csvHeaderOnce = sync.Once{}
 	r.unique = gcache.New[string, struct{}](defaultUniqueCacheSize).LRU().Build()
+	// A reused Runner must not carry the previous scan's completion state: a
+	// finished scan of its own derives filtered counts, an interrupted one does not.
+	r.scanFinished.Store(false)
+	r.countFiltered.Store(false)
+	r.unknownCoverage.Clear()
+	r.verifyDroppedHosts.Clear()
+	// A raw SYN dropped before it left this machine (IPv6, or IPv4 off the fast
+	// sender) is unknown coverage too, as a failed fast send already is.
+	if r.scanner != nil && r.scanner.ListenHandler != nil {
+		r.scanner.ListenHandler.OnSynDrop = r.recordUnknownCoverage
+	}
+	// The port-state view is memoized per result object; a reused Runner can
+	// hand the next enumeration the same object, so drop the cached counts.
+	r.resetPortStatesCache()
 
 	if privileges.IsPrivileged && r.options.ScanType == SynScan {
 		// Set values if those were specified via cli, errors are fatal
@@ -878,6 +920,15 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 			return err
 		}
 		r.enableFilteredCount(targetsWithPort)
+		// The probed targets are kept so -port-state can report a host whose every
+		// probe went unanswered: such a host never enters the result, so it had no
+		// closed port to seed it and its filtered count was never reported. Only
+		// kept when a filtered count can be derived, since nothing else reads them.
+		if r.countFiltered.Load() {
+			r.scanTargets4, r.scanTargets6 = targetsV4, targetsv6
+		} else {
+			r.scanTargets4, r.scanTargets6 = nil, nil
+		}
 		var targetsCount, portsCount, targetsWithPortCount uint64
 		for _, target := range append(targetsV4, targetsv6...) {
 			if target == nil {
@@ -911,6 +962,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 			}
 		}
 
+		flushFailed := false
 		if r.options.SmartScan {
 			// Predictive scan: two-phase priority-ordered scan of the
 			// user's port list, reordered by the correlation model.
@@ -997,7 +1049,9 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 						// workers, each with its own socket, batch and rate slice.
 						// Resume relies on serial per-index bookkeeping, so it falls
 						// back to the single-worker loop below.
-						r.runFastTx(ctx, b, tierRange, indexBase, tierPortIdx, targets, tgtIdx, txSenders, payload, shouldUseRawPackets)
+						if err := r.runFastTx(ctx, b, tierRange, indexBase, tierPortIdx, targets, tgtIdx, txSenders, payload, shouldUseRawPackets); err != nil {
+							flushFailed = true
+						}
 						// runFastTx returns early on cancellation; propagate it so we do
 						// not re-open the worker sockets for every remaining retry.
 						select {
@@ -1133,6 +1187,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 							synPacer.onCongestion()
 						}
 						gologger.Debug().Msgf("final flush failed: %s\n", err)
+						flushFailed = true
 					}
 				}
 
@@ -1149,6 +1204,12 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 				r.options.ResumeCfg.Unlock()
 			}
 		}
+
+		// Reaching here with the budget intact and no queued probe left unsent
+		// means every target was probed, so -port-state can derive filtered counts.
+		// A cancel, whether -max-runtime or an interrupt, or a failed final flush
+		// leaves the flag clear and the counts unknown.
+		r.finishSendPhase(ctx.Err(), flushFailed)
 
 		// Sending is done; ending the budget here keeps warm-up and -sV from
 		// tripping a false "results are partial" warning.
@@ -1233,6 +1294,15 @@ func (r *Runner) GetTargetIps(ipsCallback func() ([]*net.IPNet, []string)) (targ
 	}
 
 	return targets, targetsV4, targetsV6, targetsWithPort, nil
+}
+
+// finishSendPhase records that the send phase reached its end with the budget
+// intact and every queued probe transmitted. A cancelled scan or a failed final
+// flush leaves probes unsent, so no derived filtered counts are reported.
+func (r *Runner) finishSendPhase(ctxErr error, flushFailed bool) {
+	if ctxErr == nil && !flushFailed {
+		r.scanFinished.Store(true)
+	}
 }
 
 func (r *Runner) ShowScanResultOnExit() {
@@ -1324,6 +1394,11 @@ func (r *Runner) ConnectVerification() {
 				limiter.Take()
 				results = append(results, r.scanner.ConnectVerify(hostResult.IP, []*port.Port{p})...)
 			}
+			if len(results) < len(hostResult.Ports) && r.countFiltered.Load() {
+				// Verification did not confirm every open port, so this host's
+				// coverage is unknown: -port-state must not call it filtered.
+				r.verifyDroppedHosts.Store(hostResult.IP, struct{}{})
+			}
 			verifiedResult.SetPorts(hostResult.IP, results)
 			// PortThreshold marks a host Low after truncating its scan. Keep that
 			// state through verification so consumers can distinguish a complete
@@ -1412,6 +1487,10 @@ func (r *Runner) sendFastSYN(ctx context.Context, sender *SYNSender, pace *pacer
 			pace.onCongestion()
 		}
 		gologger.Debug().Msgf("fast send error %s:%d: %s\n", ip, p.Port, err)
+		// The probe was consumed but never sent, so this host's coverage is
+		// unknown: -port-state must not call the port filtered. The record is only
+		// worth keeping when the flag can use it.
+		r.recordUnknownCoverage(ip)
 	}
 	return true
 }
@@ -1474,6 +1553,12 @@ func (r *Runner) handleHostPort(ctx context.Context, host, payload string, p *po
 
 		r.limiter.Take()
 		open, err := r.scanner.ConnectPort(host, payload, p, r.options.GetTimeout())
+		// A dial that failed on this machine never reached the target, so this host
+		// was not probed: -port-state must not call it filtered. Without the flag
+		// nothing reads the record, so it is not kept.
+		if err != nil && scan.IsLocalDialFailure(err) {
+			r.recordUnknownCoverage(host)
+		}
 		// Through a proxy, a refusal comes from the proxy itself, not the target.
 		if r.options.PortState && r.options.Proxy == "" && p.Protocol == protocol.TCP && scan.IsRefused(err) {
 			r.scanner.ScanResults.AddClosedPort(host, p)
