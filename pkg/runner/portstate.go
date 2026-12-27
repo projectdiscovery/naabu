@@ -40,14 +40,20 @@ type hostPortStates struct {
 // probe only their own port and a shard probes a slice of the (host, port)
 // space, so any of them would make the count wrong.
 func (r *Runner) enableFilteredCount(targetsWithPort []string) {
+	// A resumed run starts from a checkpoint and never probes the hosts or the
+	// retries before it, and the checkpoint carries no earlier answers: a host it
+	// skipped would look silent. Both ways a checkpoint can be set are checked,
+	// because an SDK caller can fill ResumeCfg directly instead of loading a file.
+	resumed := r.startedAtCheckpoint
+	if r.options.ResumeCfg != nil {
+		r.options.ResumeCfg.RLock()
+		resumed = resumed || r.options.ResumeCfg.resumed || r.options.ResumeCfg.Index != 0
+		r.options.ResumeCfg.RUnlock()
+	}
 	r.countFiltered = r.options.PortState && !r.options.SmartScan && len(targetsWithPort) == 0 && r.options.ShardTotal <= 1 &&
 		// Through a proxy a failed dial cannot be told from a dead proxy, so
 		// every target would look silent.
-		r.options.Proxy == "" &&
-		// A resumed run starts from a checkpoint and never probes the hosts or
-		// retries before it, and the checkpoint carries no earlier answers: a
-		// host it skipped would look silent.
-		(r.options.ResumeCfg == nil || !r.options.ResumeCfg.resumed)
+		r.options.Proxy == "" && !resumed
 }
 
 // portStates returns the -port-state view of every host with an open or
@@ -158,7 +164,7 @@ func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResult
 // probe failed on this machine instead of reaching it, or --verify did not
 // confirm the ports that answered.
 func (r *Runner) hadUnknownProbes(ip string) bool {
-	if _, failed := r.localFailureHosts.Load(ip); failed {
+	if _, failed := r.unknownCoverage.Load(ip); failed {
 		return true
 	}
 	_, dropped := r.verifyDroppedHosts.Load(ip)

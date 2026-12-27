@@ -152,7 +152,7 @@ func TestPortStatesLocalFailureHostUnknown(t *testing.T) {
 	_, network, err := net.ParseCIDR("192.0.2.0/30")
 	require.NoError(t, err)
 	r.scanTargets4 = []*net.IPNet{network}
-	r.localFailureHosts.Store("192.0.2.1", struct{}{})
+	r.unknownCoverage.Store("192.0.2.1", struct{}{})
 
 	states := r.computePortStates(result.NewResult())
 
@@ -210,4 +210,42 @@ func TestResetPortStatesCache(t *testing.T) {
 	r.resetPortStatesCache()
 	r.scanFinished.Store(false)
 	require.Equal(t, -1, r.portStates(res)["192.0.2.1"].filtered, "the cached view must not outlive the scan that built it")
+}
+
+// An SDK caller can fill ResumeCfg directly instead of loading a resume file,
+// so the gate has to look at the checkpoint values, not only at the flag the
+// file loader sets.
+func TestPortStatesSDKCheckpointUnknown(t *testing.T) {
+	r := newConnectRunner(t)
+	r.options.PortState = true
+	r.options.ResumeCfg = &ResumeCfg{Index: 32}
+	r.enableFilteredCount(nil)
+	require.False(t, r.countFiltered, "an index set by hand skips hosts too")
+
+	r2 := newConnectRunner(t)
+	r2.options.PortState = true
+	r2.options.ResumeCfg = &ResumeCfg{Retry: 1}
+	r2.startedAtCheckpoint = true
+	r2.enableFilteredCount(nil)
+	require.False(t, r2.countFiltered, "a retry already behind the run skips whole passes")
+}
+
+// A raw SYN that fails to send was consumed without reaching the target, so the
+// host's coverage is unknown and it keeps no derived count.
+func TestPortStatesFailedSendIsUnknownCoverage(t *testing.T) {
+	r := newConnectRunner(t)
+	r.countFiltered = true
+	r.scanFinished.Store(true)
+	r.options.PortState = true
+	r.options.IPVersion = []string{"4"}
+	r.scanner.Ports = []*port.Port{{Port: 80, Protocol: protocol.TCP}}
+
+	_, network, err := net.ParseCIDR("192.0.2.0/30")
+	require.NoError(t, err)
+	r.scanTargets4 = []*net.IPNet{network}
+	r.unknownCoverage.Store("192.0.2.1", struct{}{})
+
+	states := r.computePortStates(result.NewResult())
+	require.Equal(t, -1, states["192.0.2.1"].filtered, "the SYN never left this machine")
+	require.Equal(t, 1, states["192.0.2.2"].filtered)
 }
