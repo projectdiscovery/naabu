@@ -88,6 +88,45 @@ func (options *Options) ValidateOptions() error {
 		return fmt.Errorf("invalid tx-workers %d (valid range 0-256, 0 = default)", options.TxWorkers)
 	}
 
+	// Numeric options that cannot mean what the user asked are refused here
+	// rather than quietly reinterpreted later. Zero keeps its documented meaning
+	// where it has one; see each flag's help.
+	// Zero means "use the default" for these two, which is what an Options
+	// value built without flags carries; a negative count cannot mean anything.
+	if options.Threads == 0 {
+		options.Threads = DefaultThreadsNum
+	}
+	if options.Retries == 0 {
+		options.Retries = DefaultRetriesSynScan
+	}
+	if options.Retries < 0 {
+		return fmt.Errorf("invalid -retries %d (must not be negative; 0 uses the default)", options.Retries)
+	}
+	if options.WarmUpTime < 0 {
+		return fmt.Errorf("invalid -warm-up-time %d (must not be negative; 0 uses the default)", options.WarmUpTime)
+	}
+	if options.MaxRuntime < 0 {
+		return fmt.Errorf("invalid -max-runtime %s (must not be negative; 0 means no limit)", options.MaxRuntime)
+	}
+	if options.Timeout < 0 {
+		return fmt.Errorf("invalid -timeout %s (must not be negative; 0 uses the scan type default)", options.Timeout)
+	}
+	if options.InputReadTimeout < 0 {
+		return fmt.Errorf("invalid -input-read-timeout %s (must not be negative)", options.InputReadTimeout)
+	}
+	if options.StatsInterval < 0 {
+		return fmt.Errorf("invalid -stats-interval %d (must not be negative)", options.StatsInterval)
+	}
+	if options.MetricsPort < 0 || options.MetricsPort > 65535 {
+		return fmt.Errorf("invalid -metrics-port %d (valid range 0-65535, 0 disables the endpoint)", options.MetricsPort)
+	}
+	if options.ServiceVersionWorkers < 0 {
+		return fmt.Errorf("invalid -sV-workers %d (must not be negative; 0 uses the default)", options.ServiceVersionWorkers)
+	}
+	if options.ServiceVersionTimeout < 0 {
+		return fmt.Errorf("invalid -sV-timeout %s (must not be negative; 0 uses the default)", options.ServiceVersionTimeout)
+	}
+
 	if options.Threads < 0 {
 		// A negative -c was clamped to an effectively unlimited worker pool by
 		// the sizedwaitgroup constructor, so a mistyped value raised concurrency
@@ -230,15 +269,15 @@ func (options *Options) ValidateOptions() error {
 		options.ScanType = ConnectScan
 	}
 
-	if options.ServiceVersion && options.ServiceVersionWorkers <= 0 {
+	if options.ServiceVersion && options.ServiceVersionWorkers == 0 {
 		options.ServiceVersionWorkers = 25
 	}
-	if options.ServiceVersion && options.ServiceVersionTimeout <= 0 {
+	if options.ServiceVersion && options.ServiceVersionTimeout == 0 {
 		options.ServiceVersionTimeout = 5 * time.Second
 	}
 
-	if options.WarmUpTime <= 0 {
-		gologger.Debug().Msgf("Warm up time must be greater than 0, setting to 2")
+	// A zero warm-up means the default; a negative one is refused above.
+	if options.WarmUpTime == 0 {
 		options.WarmUpTime = 2
 	}
 
