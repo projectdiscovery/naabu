@@ -122,4 +122,31 @@ func TestOverridesAreNotSearchedAgainstEveryRange(t *testing.T) {
 		require.Equal(t, -1, s.filtered)
 	})
 	require.Equal(t, targets, reported, "every override is reported exactly once")
+	require.Zero(t, states.walked, "reporting an override walks no range")
+	require.Len(t, states.silent, targets, "one range per target")
+}
+
+// One host with unknown probe coverage must not make the replay walk a silent
+// target that does not contain it: the exception is selected per target, so the
+// /8 is kept as a range and only the /32 that holds the host is visited.
+func TestExceptionHostDoesNotMakeOtherTargetsWalk(t *testing.T) {
+	r := newConnectRunner(t)
+	r.options.PortState = true
+	r.countFiltered.Store(true)
+	r.scanFinished.Store(true)
+	r.scanner.Ports = []*port.Port{{Port: 80, Protocol: protocol.TCP}}
+
+	_, wide, err := net.ParseCIDR("10.0.0.0/8")
+	require.NoError(t, err)
+	_, narrow, err := net.ParseCIDR("192.0.2.9/32")
+	require.NoError(t, err)
+	r.scanTargets4 = []*net.IPNet{wide, narrow}
+	r.recordUnknownCoverage("192.0.2.9")
+
+	states := r.computePortStates(result.NewResult())
+
+	require.Len(t, states.silent, 2, "both targets keep a range")
+	require.Equal(t, 1, states.walked, "only the target that holds the exception is visited")
+	require.Equal(t, -1, stateOf(t, states, "192.0.2.9").filtered)
+	require.Equal(t, 1, stateOf(t, states, "10.1.2.3").filtered, "the silent /8 keeps its count")
 }

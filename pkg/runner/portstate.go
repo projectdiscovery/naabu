@@ -52,6 +52,10 @@ type portStatesView struct {
 	known     map[string]hostPortStates
 	silent    []silentRange
 	overrides map[string]hostPortStates
+	// walked counts the addresses the replay visited. It stays at zero for a
+	// target whose hosts are kept as a range, which is the work this view
+	// exists to avoid, and the tests read it to prove that.
+	walked int
 }
 
 // state returns the port states of one host.
@@ -169,7 +173,10 @@ func (r *Runner) addUnansweredHosts(states *portStatesView, scanResults *result.
 	// allowed the full list (see canIScanIfCDN), so one count covers the target
 	// even when the list holds ports other than 80 and 443.
 	uniform := allTCP == webTCP || !r.options.ExcludeCDN
-	exceptions := r.hasAnyUnknownProbes() || scanResults.HasAnySkipped()
+	// A host that differs is collected once, so only the targets that hold one
+	// are walked: a single unknown-probe host in a /32 must not make the replay
+	// walk a silent /8 that holds none.
+	exceptions := r.exceptionIPs(scanResults)
 	for _, targets := range [][]*net.IPNet{r.scanTargets4, r.scanTargets6} {
 		for _, target := range targets {
 			// The send phase sizes a target by its address count in a signed
@@ -179,7 +186,7 @@ func (r *Runner) addUnansweredHosts(states *portStatesView, scanResults *result.
 			if target == nil || !canReplayTarget(target) {
 				continue
 			}
-			if uniform && !exceptions {
+			if uniform && !targetHoldsException(target, exceptions) {
 				// One count for the whole target and nothing to except: the
 				// range is kept without walking its addresses.
 				if allTCP > 0 {
@@ -192,6 +199,7 @@ func (r *Runner) addUnansweredHosts(states *portStatesView, scanResults *result.
 				continue
 			}
 			for ip := range stream {
+				states.walked++
 				if _, seen := states.known[ip]; seen {
 					continue
 				}
@@ -222,22 +230,35 @@ func (r *Runner) addUnansweredHosts(states *portStatesView, scanResults *result.
 	}
 }
 
-// hasAnyUnknownProbes reports whether any host had a probe that never left this
-// machine.
-func (r *Runner) hasAnyUnknownProbes() bool {
-	any := false
-	r.unknownCoverage.Range(func(_, _ interface{}) bool {
-		any = true
-		return false
-	})
-	if any {
+// exceptionIPs returns the hosts whose count differs from the rest of their
+// target: a probe that never left this machine, a port --verify dropped, or a
+// host -port-threshold stopped early.
+func (r *Runner) exceptionIPs(scanResults *result.Result) []string {
+	ips := scanResults.SkippedIPs()
+	r.unknownCoverage.Range(func(key, _ interface{}) bool {
+		if ip, ok := key.(string); ok {
+			ips = append(ips, ip)
+		}
 		return true
-	}
-	r.verifyDroppedHosts.Range(func(_, _ interface{}) bool {
-		any = true
-		return false
 	})
-	return any
+	r.verifyDroppedHosts.Range(func(key, _ interface{}) bool {
+		if ip, ok := key.(string); ok {
+			ips = append(ips, ip)
+		}
+		return true
+	})
+	return ips
+}
+
+// targetHoldsException reports whether any of these hosts is inside the target,
+// which is what decides whether its addresses have to be walked.
+func targetHoldsException(target *net.IPNet, exceptions []string) bool {
+	for _, ip := range exceptions {
+		if parsed := net.ParseIP(ip); parsed != nil && target.Contains(parsed) {
+			return true
+		}
+	}
+	return false
 }
 
 // forEachPortState calls fn for every host the view reports, applying the same
