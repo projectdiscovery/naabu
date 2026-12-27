@@ -9,15 +9,18 @@ import (
 
 func TestEnableMetricsIfPortSet(t *testing.T) {
 	for name, tc := range map[string]struct {
+		port int
 		set  map[string]struct{}
 		want bool
 	}{
-		"default port": {set: map[string]struct{}{}, want: false},
-		"long flag":    {set: map[string]struct{}{"metrics-port": {}}, want: true},
-		"short flag":   {set: map[string]struct{}{"mp": {}}, want: true},
+		// The flag's default port is what an Options built from flags carries.
+		"default port":  {port: 63636, set: map[string]struct{}{}, want: false},
+		"long flag":     {port: 63636, set: map[string]struct{}{"metrics-port": {}}, want: true},
+		"short flag":    {port: 63636, set: map[string]struct{}{"mp": {}}, want: true},
+		"explicit zero": {port: 0, set: map[string]struct{}{"mp": {}}, want: false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			options := &Options{}
+			options := &Options{MetricsPort: tc.port}
 			options.enableMetricsIfPortSet(tc.set)
 			require.Equal(t, tc.want, options.EnableProgressBar)
 		})
