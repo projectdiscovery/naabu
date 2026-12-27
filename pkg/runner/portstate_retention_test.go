@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"net"
 	"testing"
 
@@ -95,4 +96,30 @@ func TestOverridesOutsideARangeAreReported(t *testing.T) {
 	require.Len(t, reported, 2, "an override with no range around it still reaches the output")
 	require.Equal(t, 1, reported["192.0.2.1"])
 	require.Equal(t, -1, reported["192.0.2.2"])
+}
+
+// A scan of many small targets keeps one range per target, and each of those
+// hosts can carry an override. Reporting the overrides must not search every
+// range for every one of them: the enumeration is linear in hosts plus ranges.
+func TestOverridesAreNotSearchedAgainstEveryRange(t *testing.T) {
+	r := newConnectRunner(t)
+
+	const targets = 2000
+	states := &portStatesView{
+		known:     map[string]hostPortStates{},
+		overrides: make(map[string]hostPortStates, targets),
+	}
+	for i := 0; i < targets; i++ {
+		_, network, err := net.ParseCIDR(fmt.Sprintf("10.%d.%d.1/32", i/256, i%256))
+		require.NoError(t, err)
+		states.silent = append(states.silent, silentRange{target: network, filtered: 1})
+		states.overrides[network.IP.String()] = hostPortStates{filtered: -1}
+	}
+
+	reported := 0
+	r.forEachPortState(states, func(ip string, s hostPortStates) {
+		reported++
+		require.Equal(t, -1, s.filtered)
+	})
+	require.Equal(t, targets, reported, "every override is reported exactly once")
 }

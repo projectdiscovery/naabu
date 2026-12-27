@@ -256,18 +256,11 @@ func (r *Runner) forEachPortState(states *portStatesView, fn func(ip string, s h
 	for ip, s := range states.known {
 		report(ip, s)
 	}
-	inRange := func(ip string) bool {
-		parsed := net.ParseIP(ip)
-		if parsed == nil {
-			return false
-		}
-		for _, silent := range states.silent {
-			if silent.target.Contains(parsed) {
-				return true
-			}
-		}
-		return false
-	}
+	// consumed records the overrides the ranges reported, so the loop below
+	// reports the rest without searching the ranges again: a scan of many small
+	// targets keeps one range per target, and searching them per override made
+	// the enumeration quadratic.
+	consumed := make(map[string]struct{}, len(states.overrides))
 	for _, silent := range states.silent {
 		stream, err := mapcidr.IPAddressesAsStream(silent.target.String())
 		if err != nil {
@@ -278,6 +271,7 @@ func (r *Runner) forEachPortState(states *portStatesView, fn func(ip string, s h
 				continue
 			}
 			if s, ok := states.overrides[ip]; ok {
+				consumed[ip] = struct{}{}
 				report(ip, s)
 				continue
 			}
@@ -288,10 +282,10 @@ func (r *Runner) forEachPortState(states *portStatesView, fn func(ip string, s h
 	// the host, which keeps no range at all: without this its hosts would be
 	// dropped from every output.
 	for ip, s := range states.overrides {
-		if _, known := states.known[ip]; known {
+		if _, done := consumed[ip]; done {
 			continue
 		}
-		if inRange(ip) {
+		if _, known := states.known[ip]; known {
 			continue
 		}
 		report(ip, s)
