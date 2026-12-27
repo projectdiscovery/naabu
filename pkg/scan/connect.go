@@ -51,6 +51,14 @@ func IsRefused(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || isPlatformRefused(err)
 }
 
+// IsLocalExhaustion reports whether a dial failed because this machine ran out
+// of sockets or source ports, so the probe never reached the target. Callers
+// that report per-host state use it to tell a silent host from one this machine
+// could not probe at all.
+func IsLocalExhaustion(err error) bool {
+	return isLocalExhaustion(err)
+}
+
 func (s *Scanner) countLocalFailure(err error) {
 	if isLocalExhaustion(err) {
 		s.LocalDialFailures.Add(1)

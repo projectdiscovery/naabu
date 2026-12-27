@@ -40,7 +40,11 @@ type hostPortStates struct {
 // probe only their own port and a shard probes a slice of the (host, port)
 // space, so any of them would make the count wrong.
 func (r *Runner) enableFilteredCount(targetsWithPort []string) {
-	r.countFiltered = r.options.PortState && !r.options.SmartScan && len(targetsWithPort) == 0 && r.options.ShardTotal <= 1
+	r.countFiltered = r.options.PortState && !r.options.SmartScan && len(targetsWithPort) == 0 && r.options.ShardTotal <= 1 &&
+		// A resumed run starts at a checkpoint index and never probes the hosts
+		// before it, and the checkpoint carries no earlier answers: a host it
+		// skipped would look silent.
+		(r.options.ResumeCfg == nil || r.options.ResumeCfg.Index == 0)
 }
 
 // portStates returns the -port-state view of every host with an open or
@@ -63,9 +67,9 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 	for ip, ports := range scanResults.GetClosedPorts() {
 		states[ip] = hostPortStates{closed: sortedPorts(ports), filtered: -1}
 	}
-	// An incomplete scan leaves targets unprobed; replaying them would report
-	// ports that were never sent as filtered.
-	if !r.countFiltered || r.scanIncomplete.Load() {
+	// A scan that did not run to completion leaves targets unprobed; replaying
+	// them would report ports that were never sent as filtered.
+	if !r.countFiltered || !r.scanFinished.Load() {
 		return states
 	}
 	openCounts := scanResults.GetTCPPortCounts()
@@ -77,9 +81,10 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 	allTCP, webTCP := r.probedTCPPorts()
 	r.addUnansweredHosts(states, scanResults, allTCP, webTCP)
 	for ip, s := range states {
-		// -port-threshold stops probing a host early, so its silent ports
-		// were not all probed.
-		if scanResults.HasSkipped(ip) {
+		// -port-threshold stops probing a host early and a local dial failure
+		// means the probe never left this machine, so neither host was tested on
+		// every port and neither gets a count.
+		if scanResults.HasSkipped(ip) || r.hadLocalFailure(ip) {
 			continue
 		}
 		probed := allTCP
@@ -134,10 +139,23 @@ func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResult
 					states[ip] = hostPortStates{filtered: -1}
 					continue
 				}
+				// A probe that failed on this machine never reached the target,
+				// so this host was not tested either.
+				if r.hadLocalFailure(ip) {
+					states[ip] = hostPortStates{filtered: -1}
+					continue
+				}
 				states[ip] = hostPortStates{filtered: probed}
 			}
 		}
 	}
+}
+
+// hadLocalFailure reports whether a probe of this host failed on this machine
+// instead of reaching it.
+func (r *Runner) hadLocalFailure(ip string) bool {
+	_, failed := r.localFailureHosts.Load(ip)
+	return failed
 }
 
 // probedTCPPorts counts the tcp ports in the scan list, and those of them a

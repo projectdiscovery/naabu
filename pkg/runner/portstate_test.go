@@ -39,6 +39,7 @@ func portRange(from, to int) []int {
 func TestPortStatesCountsFiltered(t *testing.T) {
 	runner := newConnectRunner(t)
 	runner.options.PortState = true
+	runner.scanFinished.Store(true)
 	runner.scanner.Ports = append(tcpPorts(22, 80, 443, 8080), &port.Port{Port: 53, Protocol: protocol.UDP})
 	runner.enableFilteredCount(nil)
 

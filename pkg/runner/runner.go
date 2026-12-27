@@ -71,11 +71,17 @@ type Runner struct {
 	// scanTargets4/scanTargets6 are the probed targets of the current scan, used
 	// by -port-state to report hosts that never answered. See enableFilteredCount.
 	scanTargets4, scanTargets6 []*net.IPNet
-	// scanIncomplete is set when the send phase stopped before probing every
-	// target, as -max-runtime and a cancel do. A target never reached is not a
-	// target that stayed silent, so -port-state must not report its ports as
-	// filtered. See computePortStates.
-	scanIncomplete atomic.Bool
+	// scanFinished is set when the send phase reached its end with the budget
+	// intact, so every target was probed. It stays clear for an interrupted scan,
+	// one cut short by -max-runtime, and one that resumed past a checkpoint; in
+	// those cases -port-state reports no derived filtered counts, because a
+	// target that was never probed is not a target that stayed silent. See
+	// computePortStates.
+	scanFinished atomic.Bool
+	// localFailureHosts holds the hosts whose probe never left this machine
+	// (socket or source-port exhaustion). Their ports were not tested, so they
+	// keep an unknown filtered count. See addUnansweredHosts.
+	localFailureHosts sync.Map
 	// portStatesFor and portStatesCache memoize portStates for one result set,
 	// since the console, file and nmap outputs all need the same view.
 	portStatesMu    sync.Mutex
@@ -550,6 +556,10 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 	// header and does not suppress IP:port pairs seen in a previous scan.
 	r.csvHeaderOnce = sync.Once{}
 	r.unique = gcache.New[string, struct{}](defaultUniqueCacheSize).LRU().Build()
+	// A reused Runner must not carry the previous scan's completion state: a
+	// finished scan of its own derives filtered counts, an interrupted one does not.
+	r.scanFinished.Store(false)
+	r.localFailureHosts.Clear()
 
 	if privileges.IsPrivileged && r.options.ScanType == SynScan {
 		// Set values if those were specified via cli, errors are fatal
@@ -1136,10 +1146,11 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 			}
 		}
 
-		// A cancelled send phase left part of the (host, port) space unprobed,
-		// so the targets it never reached cannot be counted as fully filtered.
-		if ctx.Err() != nil {
-			r.scanIncomplete.Store(true)
+		// Reaching here with the budget intact means every target was probed, so
+		// -port-state can derive filtered counts. A cancel, whether -max-runtime
+		// or an interrupt, leaves the flag clear and the counts unknown.
+		if ctx.Err() == nil {
+			r.scanFinished.Store(true)
 		}
 
 		// Sending is done; ending the budget here keeps warm-up and -sV from
@@ -1466,6 +1477,11 @@ func (r *Runner) handleHostPort(ctx context.Context, host, payload string, p *po
 
 		r.limiter.Take()
 		open, err := r.scanner.ConnectPort(host, payload, p, r.options.GetTimeout())
+		// A dial that failed for lack of local sockets never reached the target,
+		// so this host was not probed: -port-state must not call it filtered.
+		if err != nil && scan.IsLocalExhaustion(err) {
+			r.localFailureHosts.Store(host, struct{}{})
+		}
 		// Through a proxy, a refusal comes from the proxy itself, not the target.
 		if r.options.PortState && r.options.Proxy == "" && p.Protocol == protocol.TCP && scan.IsRefused(err) {
 			r.scanner.ScanResults.AddClosedPort(host, p)

@@ -16,6 +16,7 @@ import (
 func TestPortStatesReportsFullyFilteredHost(t *testing.T) {
 	r := newConnectRunner(t)
 	r.countFiltered = true
+	r.scanFinished.Store(true)
 	r.options.PortState = true
 	r.options.IPVersion = []string{"4"}
 	r.scanner.Ports = []*port.Port{{Port: 80, Protocol: protocol.TCP}}
@@ -38,6 +39,7 @@ func TestPortStatesReportsFullyFilteredHost(t *testing.T) {
 func TestPortStatesKeepsAnsweredHosts(t *testing.T) {
 	r := newConnectRunner(t)
 	r.countFiltered = true
+	r.scanFinished.Store(true)
 	r.options.PortState = true
 	r.options.IPVersion = []string{"4"}
 	r.scanner.Ports = []*port.Port{
@@ -67,6 +69,7 @@ func TestPortStatesKeepsAnsweredHosts(t *testing.T) {
 func TestPortStatesSkippedHostStaysUnknown(t *testing.T) {
 	r := newConnectRunner(t)
 	r.countFiltered = true
+	r.scanFinished.Store(true)
 	r.options.PortState = true
 	r.options.IPVersion = []string{"4"}
 	r.scanner.Ports = []*port.Port{
@@ -102,7 +105,7 @@ func TestPortStatesIncompleteScanReportsNoFilteredHosts(t *testing.T) {
 	_, network, err := net.ParseCIDR("192.0.2.0/30")
 	require.NoError(t, err)
 	r.scanTargets4 = []*net.IPNet{network}
-	r.scanIncomplete.Store(true)
+	// A scan that stopped early never sets scanFinished.
 
 	scanResults := result.NewResult()
 	scanResults.AddClosedPort("192.0.2.1", &port.Port{Port: 80, Protocol: protocol.TCP})
@@ -112,4 +115,47 @@ func TestPortStatesIncompleteScanReportsNoFilteredHosts(t *testing.T) {
 	require.Len(t, states, 1, "only the host that actually answered is reported")
 	require.Len(t, states["192.0.2.1"].closed, 1, "closed ports found before the stop are still reported")
 	require.Equal(t, -1, states["192.0.2.1"].filtered, "an incomplete scan cannot tell filtered from unprobed")
+}
+
+// A resumed run starts at a checkpoint index. The checkpoint carries no earlier
+// answers, so a host it skipped would look silent; the filtered count stays
+// unknown for the whole run instead.
+func TestPortStatesResumedCheckpointUnknown(t *testing.T) {
+	r := newConnectRunner(t)
+	r.options.PortState = true
+	r.options.ResumeCfg = &ResumeCfg{Index: 64, Seed: 1234}
+	r.enableFilteredCount(nil)
+
+	require.False(t, r.countFiltered, "a run that skipped hosts cannot count filtered ports")
+
+	r.scanFinished.Store(true)
+	r.options.IPVersion = []string{"4"}
+	r.scanner.Ports = []*port.Port{{Port: 80, Protocol: protocol.TCP}}
+	_, network, err := net.ParseCIDR("192.0.2.0/30")
+	require.NoError(t, err)
+	r.scanTargets4 = []*net.IPNet{network}
+
+	states := r.computePortStates(result.NewResult())
+	require.Empty(t, states, "without a derived count only hosts that answered are reported")
+}
+
+// A probe that failed on this machine never reached the target. That host was
+// not tested, so its ports are unknown rather than filtered.
+func TestPortStatesLocalFailureHostUnknown(t *testing.T) {
+	r := newConnectRunner(t)
+	r.countFiltered = true
+	r.scanFinished.Store(true)
+	r.options.PortState = true
+	r.options.IPVersion = []string{"4"}
+	r.scanner.Ports = []*port.Port{{Port: 80, Protocol: protocol.TCP}}
+
+	_, network, err := net.ParseCIDR("192.0.2.0/30")
+	require.NoError(t, err)
+	r.scanTargets4 = []*net.IPNet{network}
+	r.localFailureHosts.Store("192.0.2.1", struct{}{})
+
+	states := r.computePortStates(result.NewResult())
+
+	require.Equal(t, -1, states["192.0.2.1"].filtered, "the probe never left this machine")
+	require.Equal(t, 1, states["192.0.2.2"].filtered, "an ordinary silent host is still filtered")
 }
