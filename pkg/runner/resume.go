@@ -14,6 +14,10 @@ import (
 // Default resume file
 const defaultResumeFileName = "resume.cfg"
 
+// defaultConfigFileName is the config file naabu reads when -config is not given
+// and a file exists at the default location.
+const defaultConfigFileName = "config.yaml"
+
 // DefaultResumeFolderPath returns the default resume folder path
 func DefaultResumeFolderPath() string {
 	home, err := os.UserHomeDir()
@@ -26,6 +30,12 @@ func DefaultResumeFolderPath() string {
 // DefaultResumeFilePath returns the default resume file full path
 func DefaultResumeFilePath() string {
 	return filepath.Join(DefaultResumeFolderPath(), defaultResumeFileName)
+}
+
+// DefaultConfigFilePath returns the path -config defaults to: the same directory
+// as the resume file, with config.yaml in it.
+func DefaultConfigFilePath() string {
+	return filepath.Join(DefaultResumeFolderPath(), defaultConfigFileName)
 }
 
 // ResumeCfg contains the scan progression

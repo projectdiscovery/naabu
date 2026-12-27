@@ -362,6 +362,11 @@ func ParseOptions() *Options {
 		os.Exit(0)
 	}
 
+	if given := cfgFile; given == "" {
+		if cfgFile = resolveConfigFile(""); cfgFile != "" {
+			gologger.Info().Msgf("Using config file: %s\n", cfgFile)
+		}
+	}
 	if cfgFile != "" {
 		if !fileutil.FileExists(cfgFile) {
 			gologger.Fatal().Msgf("given config file '%s' does not exist", cfgFile)
@@ -489,6 +494,18 @@ func ParseOptions() *Options {
 	}
 
 	return options
+}
+
+// resolveConfigFile returns the config file to merge. -config wins; without it the
+// documented default path is used when a file is there.
+func resolveConfigFile(given string) string {
+	if given != "" {
+		return given
+	}
+	if defaultConfig := DefaultConfigFilePath(); fileutil.FileExists(defaultConfig) {
+		return defaultConfig
+	}
+	return ""
 }
 
 // positionalTargets returns the targets given as arguments. Flag parsing stops
