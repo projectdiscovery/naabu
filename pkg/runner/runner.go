@@ -100,7 +100,7 @@ type Runner struct {
 	// since the console, file and nmap outputs all need the same view.
 	portStatesMu    sync.Mutex
 	portStatesFor   *result.Result
-	portStatesCache map[string]hostPortStates
+	portStatesCache *portStatesView
 
 	unique gcache.Cache[string, struct{}]
 
