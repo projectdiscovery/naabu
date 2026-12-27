@@ -160,6 +160,15 @@ func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResult
 	}
 }
 
+// recordUnknownCoverage remembers a host with at least one probe that never left
+// this machine. Without -port-state nothing reads the record, so it is not kept.
+func (r *Runner) recordUnknownCoverage(ip string) {
+	if !r.options.PortState {
+		return
+	}
+	r.unknownCoverage.Store(ip, struct{}{})
+}
+
 // hadUnknownProbes reports whether this host's ports were not all tested: a
 // probe failed on this machine instead of reaching it, or --verify did not
 // confirm the ports that answered.

@@ -249,3 +249,16 @@ func TestPortStatesFailedSendIsUnknownCoverage(t *testing.T) {
 	require.Equal(t, -1, states["192.0.2.1"].filtered, "the SYN never left this machine")
 	require.Equal(t, 1, states["192.0.2.2"].filtered)
 }
+
+// Without -port-state nothing reads the coverage records, so a failed probe must
+// not fill a map nobody will look at.
+func TestUnknownCoverageOnlyRecordedForPortState(t *testing.T) {
+	r := newConnectRunner(t)
+	r.options.PortState = false
+	r.recordUnknownCoverage("192.0.2.1")
+	require.False(t, r.hadUnknownProbes("192.0.2.1"), "no record is kept for a flag that is off")
+
+	r.options.PortState = true
+	r.recordUnknownCoverage("192.0.2.2")
+	require.True(t, r.hadUnknownProbes("192.0.2.2"))
+}

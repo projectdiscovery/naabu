@@ -1438,8 +1438,9 @@ func (r *Runner) sendFastSYN(ctx context.Context, sender *SYNSender, pace *pacer
 		}
 		gologger.Debug().Msgf("fast send error %s:%d: %s\n", ip, p.Port, err)
 		// The probe was consumed but never sent, so this host's coverage is
-		// unknown: -port-state must not call the port filtered.
-		r.unknownCoverage.Store(ip, struct{}{})
+		// unknown: -port-state must not call the port filtered. The record is only
+		// worth keeping when the flag can use it.
+		r.recordUnknownCoverage(ip)
 	}
 	return true
 }
@@ -1502,10 +1503,11 @@ func (r *Runner) handleHostPort(ctx context.Context, host, payload string, p *po
 
 		r.limiter.Take()
 		open, err := r.scanner.ConnectPort(host, payload, p, r.options.GetTimeout())
-		// A dial that failed for lack of local sockets never reached the target,
-		// so this host was not probed: -port-state must not call it filtered.
+		// A dial that failed on this machine never reached the target, so this host
+		// was not probed: -port-state must not call it filtered. Without the flag
+		// nothing reads the record, so it is not kept.
 		if err != nil && scan.IsLocalDialFailure(err) {
-			r.unknownCoverage.Store(host, struct{}{})
+			r.recordUnknownCoverage(host)
 		}
 		// Through a proxy, a refusal comes from the proxy itself, not the target.
 		if r.options.PortState && r.options.Proxy == "" && p.Protocol == protocol.TCP && scan.IsRefused(err) {
