@@ -366,6 +366,11 @@ func ParseOptions() *Options {
 		if !fileutil.FileExists(cfgFile) {
 			gologger.Fatal().Msgf("given config file '%s' does not exist", cfgFile)
 		}
+		// A key the flag set does not know is dropped by the merge, so the option
+		// keeps its default while the run looks configured. Refuse it instead.
+		if err := validateConfigKeys(flagSet, cfgFile); err != nil {
+			gologger.Fatal().Msgf("%s\n", err)
+		}
 		// merge config file with flags
 		if err := flagSet.MergeConfigFile(cfgFile); err != nil {
 			gologger.Fatal().Msgf("Could not read config: %s\n", err)
