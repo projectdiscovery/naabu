@@ -122,10 +122,10 @@ func (options *Options) ValidateOptions() error {
 	if options.MetricsPort < 0 || options.MetricsPort > 65535 {
 		return fmt.Errorf("invalid -metrics-port %d (valid range 0-65535, 0 disables the endpoint)", options.MetricsPort)
 	}
-	if options.ServiceVersion && options.ServiceVersionWorkers < 0 {
+	if options.ServiceVersionWorkers < 0 {
 		return fmt.Errorf("invalid -sV-workers %d (must not be negative; 0 uses the default)", options.ServiceVersionWorkers)
 	}
-	if options.ServiceVersion && options.ServiceVersionTimeout < 0 {
+	if options.ServiceVersionTimeout < 0 {
 		return fmt.Errorf("invalid -sV-timeout %s (must not be negative; 0 uses the default)", options.ServiceVersionTimeout)
 	}
 

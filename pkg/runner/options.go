@@ -587,6 +587,11 @@ func (options *Options) enableMetricsIfPortSet(setFlags map[string]struct{}) {
 	if !long && !short {
 		return
 	}
+	// Zero is the documented way to say "no endpoint", so it must not turn the
+	// stats endpoint on and trip the stream-mode validation that follows.
+	if options.MetricsPort == 0 {
+		return
+	}
 	if options.Stream {
 		gologger.Warning().Msgf("-mp is ignored in stream active mode: the metrics endpoint is not available there\n")
 		return

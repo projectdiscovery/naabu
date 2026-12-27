@@ -438,8 +438,8 @@ func TestValidateRefusesImpossibleNumericOptions(t *testing.T) {
 		"negative stats":         {func(o *Options) { o.StatsInterval = -1 }, "invalid -stats-interval -1 (must not be negative)"},
 		"metrics port too large": {func(o *Options) { o.MetricsPort = 70000 }, "invalid -metrics-port 70000 (valid range 0-65535, 0 disables the endpoint)"},
 		"metrics port negative":  {func(o *Options) { o.MetricsPort = -1 }, "invalid -metrics-port -1 (valid range 0-65535, 0 disables the endpoint)"},
-		"sV workers negative":    {func(o *Options) { o.ServiceVersion, o.ServiceVersionWorkers = true, -1 }, "invalid -sV-workers -1 (must not be negative; 0 uses the default)"},
-		"sV timeout negative":    {func(o *Options) { o.ServiceVersion, o.ServiceVersionTimeout = true, -time.Second }, "invalid -sV-timeout -1s (must not be negative; 0 uses the default)"},
+		"sV workers negative":    {func(o *Options) { o.ServiceVersionWorkers = -1 }, "invalid -sV-workers -1 (must not be negative; 0 uses the default)"},
+		"sV timeout negative":    {func(o *Options) { o.ServiceVersionTimeout = -time.Second }, "invalid -sV-timeout -1s (must not be negative; 0 uses the default)"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -472,4 +472,16 @@ func TestValidateZeroNumericOptionsUseDefaults(t *testing.T) {
 	// -sV is off, so its worker and timeout values are not consulted.
 	require.Zero(t, options.ServiceVersionWorkers)
 	require.Zero(t, options.ServiceVersionTimeout)
+}
+
+// -mp 0 is the documented way to keep the endpoint off. It must not enable the
+// stats endpoint, which passive mode then rejects as unsupported.
+func TestMetricsPortZeroDoesNotEnableStats(t *testing.T) {
+	options := validNumericOptions()
+	options.MetricsPort = 0
+	options.Passive = true
+	options.enableMetricsIfPortSet(map[string]struct{}{"mp": {}})
+
+	require.False(t, options.EnableProgressBar, "-mp 0 must leave the stats endpoint off")
+	require.NoError(t, options.ValidateOptions(), "a passive scan with -mp 0 is valid")
 }
