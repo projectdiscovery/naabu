@@ -285,11 +285,13 @@ func sendAsyncTCP4(listenHandler *ListenHandler, ip string, p *port.Port, pkgFla
 		itf, gateway, _, err := PkgRouter.RouteWithSrc(listenHandler.SourceHW, listenHandler.SourceIp4, ip4.DstIP)
 		if err != nil {
 			gologger.Debug().Msgf("could not find route to host %s:%d: %s\n", ip, p.Port, err)
+			synDropped(ip, pkgFlag)
 			return
 		}
 		dstMAC, err := linkDestinationMAC(gateway, ip4.DstIP)
 		if err != nil {
 			gologger.Debug().Msgf("could not find gateway MAC %s:%d: %s\n", ip, p.Port, err)
+			synDropped(ip, pkgFlag)
 			return
 		}
 
@@ -313,9 +315,11 @@ func sendAsyncTCP4(listenHandler *ListenHandler, ip string, p *port.Port, pkgFla
 		}
 		if err != nil {
 			gologger.Debug().Msgf("could not find route to host %s:%d: %s\n", ip, p.Port, err)
+			synDropped(ip, pkgFlag)
 			return
 		} else if sourceIP == nil || itf == nil {
 			gologger.Debug().Msgf("could not find correct source ipv4 for %s:%d\n", ip, p.Port)
+			synDropped(ip, pkgFlag)
 			return
 		}
 		srcHW := listenHandler.SourceHW
@@ -324,11 +328,13 @@ func sendAsyncTCP4(listenHandler *ListenHandler, ip string, p *port.Port, pkgFla
 		}
 		if len(srcHW) == 0 {
 			gologger.Debug().Msgf("could not find source MAC for %s:%d\n", ip, p.Port)
+			synDropped(ip, pkgFlag)
 			return
 		}
 		dstMAC, err := linkDestinationMAC(gateway, ip4.DstIP)
 		if err != nil {
 			gologger.Debug().Msgf("could not find gateway MAC %s:%d: %s\n", ip, p.Port, err)
+			synDropped(ip, pkgFlag)
 			return
 		}
 		eth = layers.Ethernet{
@@ -347,9 +353,11 @@ func sendAsyncTCP4(listenHandler *ListenHandler, ip string, p *port.Port, pkgFla
 			_, _, sourceIP, err := PkgRouter.Route(ip4.DstIP)
 			if err != nil {
 				gologger.Debug().Msgf("could not find route to host %s:%d: %s\n", ip, p.Port, err)
+				synDropped(ip, pkgFlag)
 				return
 			} else if sourceIP == nil {
 				gologger.Debug().Msgf("could not find correct source ipv4 for %s:%d\n", ip, p.Port)
+				synDropped(ip, pkgFlag)
 				return
 			}
 			ip4.SrcIP = sourceIP
@@ -393,6 +401,7 @@ func sendAsyncTCP4(listenHandler *ListenHandler, ip string, p *port.Port, pkgFla
 	} else {
 		if listenHandler.TcpConn4 == nil {
 			gologger.Debug().Msgf("TcpConn4 is nil, cannot send packet to %s:%d\n", ip, p.Port)
+			synDropped(ip, pkgFlag)
 			return
 		}
 
@@ -401,6 +410,7 @@ func sendAsyncTCP4(listenHandler *ListenHandler, ip string, p *port.Port, pkgFla
 
 	if err != nil {
 		gologger.Debug().Msgf("Can not send packet to %s:%d port: %s\n", ip, p.Port, err)
+		synDropped(ip, pkgFlag)
 	}
 }
 
@@ -476,6 +486,7 @@ func sendAsyncTCP6(listenHandler *ListenHandler, ip string, p *port.Port, pkgFla
 		sourceIP := sourceIP6For(ip6.DstIP)
 		if sourceIP == nil {
 			gologger.Debug().Msgf("could not find correct source ipv6 for %s:%d\n", ip, p.Port)
+			synDropped(ip, pkgFlag)
 			return
 		}
 		ip6.SrcIP = sourceIP
@@ -517,11 +528,13 @@ func sendAsyncTCP6(listenHandler *ListenHandler, ip string, p *port.Port, pkgFla
 	} else {
 		if listenHandler.TcpConn6 == nil {
 			gologger.Debug().Msgf("TcpConn6 is nil, cannot send packet to %s:%d\n", ip, p.Port)
+			synDropped(ip, pkgFlag)
 			return
 		}
 
 		if err := sendWithConnAddr(&net.IPAddr{IP: ip6.DstIP}, listenHandler.TcpConn6, &tcp); err != nil {
 			gologger.Debug().Msgf("Can not send packet to %s:%d port: %s\n", ip, p.Port, err)
+			synDropped(ip, pkgFlag)
 		}
 	}
 }

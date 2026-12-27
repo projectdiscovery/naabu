@@ -27,6 +27,32 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+// synDropHook is called with the target of a raw SYN probe that was dropped
+// before it left this machine (no route, no source address, no socket, or a
+// failed send). See SetSynDropHook.
+var synDropHook atomic.Pointer[func(ip string)]
+
+// SetSynDropHook sets the function told about raw SYN probes that never left
+// this machine; nil removes it.
+func SetSynDropHook(f func(ip string)) {
+	if f == nil {
+		synDropHook.Store(nil)
+		return
+	}
+	synDropHook.Store(&f)
+}
+
+// synDropped reports a dropped probe to the hook. Only SYN probes matter: they
+// are the ones -port-state counts.
+func synDropped(ip string, flag PkgFlag) {
+	if flag != Syn {
+		return
+	}
+	if f := synDropHook.Load(); f != nil {
+		(*f)(ip)
+	}
+}
+
 // State determines the internal scan state
 type State int
 
