@@ -19,3 +19,9 @@ func isPlatformExhaustion(err error) bool {
 func isPlatformAddrNotAvailable(err error) bool {
 	return errors.Is(err, windows.WSAEADDRNOTAVAIL)
 }
+
+// isPlatformPermissionDenied matches the Winsock code a dial returns when the
+// local firewall or policy denies opening a connection.
+func isPlatformPermissionDenied(err error) bool {
+	return errors.Is(err, windows.WSAEACCES)
+}

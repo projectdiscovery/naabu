@@ -19,6 +19,17 @@ func TestIsLocalExhaustion(t *testing.T) {
 	require.False(t, isLocalExhaustion(nil))
 }
 
+func TestIsLocalDialFailure(t *testing.T) {
+	dialErr := func(errno syscall.Errno) error {
+		return &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", errno)}
+	}
+	require.True(t, IsLocalDialFailure(dialErr(syscall.EADDRNOTAVAIL)), "source ports exhausted")
+	require.True(t, IsLocalDialFailure(dialErr(syscall.EPERM)), "permission denied")
+	require.True(t, IsLocalDialFailure(dialErr(syscall.EACCES)), "access denied")
+	require.False(t, IsLocalDialFailure(dialErr(syscall.ECONNREFUSED)), "a closed port is not local loss")
+	require.False(t, IsLocalDialFailure(nil))
+}
+
 func TestCountLocalFailure(t *testing.T) {
 	s := &Scanner{}
 	s.countLocalFailure(&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.EADDRNOTAVAIL)})

@@ -113,8 +113,8 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 // fully filtered. A host that answers nothing never reaches the result, so
 // without this its filtered ports were the one case -port-state stayed silent
 // about: a firewall that drops every probe is exactly that host. It re-streams
-// the targets instead of holding them, so memory stays bounded by the hosts that
-// did answer.
+// the targets instead of holding them in a separate list, so only the reported
+// host states are kept.
 func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResults *result.Result, allTCP, webTCP int) {
 	for _, targets := range [][]*net.IPNet{r.scanTargets4, r.scanTargets6} {
 		for _, target := range targets {
@@ -161,9 +161,10 @@ func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResult
 }
 
 // recordUnknownCoverage remembers a host with at least one probe that never left
-// this machine. Without -port-state nothing reads the record, so it is not kept.
+// this machine. Without a derived filtered count nothing reads the record, so it
+// is not kept.
 func (r *Runner) recordUnknownCoverage(ip string) {
-	if !r.options.PortState {
+	if !r.countFiltered {
 		return
 	}
 	r.unknownCoverage.Store(ip, struct{}{})

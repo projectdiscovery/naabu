@@ -894,8 +894,13 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 		r.enableFilteredCount(targetsWithPort)
 		// The probed targets are kept so -port-state can report a host whose every
 		// probe went unanswered: such a host never enters the result, so it had no
-		// closed port to seed it and its filtered count was never reported.
-		r.scanTargets4, r.scanTargets6 = targetsV4, targetsv6
+		// closed port to seed it and its filtered count was never reported. Only
+		// kept when a filtered count can be derived, since nothing else reads them.
+		if r.countFiltered {
+			r.scanTargets4, r.scanTargets6 = targetsV4, targetsv6
+		} else {
+			r.scanTargets4, r.scanTargets6 = nil, nil
+		}
 		var targetsCount, portsCount, targetsWithPortCount uint64
 		for _, target := range append(targetsV4, targetsv6...) {
 			if target == nil {
@@ -929,6 +934,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 			}
 		}
 
+		flushFailed := false
 		if r.options.SmartScan {
 			// Predictive scan: two-phase priority-ordered scan of the
 			// user's port list, reordered by the correlation model.
@@ -1015,7 +1021,9 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 						// workers, each with its own socket, batch and rate slice.
 						// Resume relies on serial per-index bookkeeping, so it falls
 						// back to the single-worker loop below.
-						r.runFastTx(ctx, b, tierRange, indexBase, tierPortIdx, targets, tgtIdx, txSenders, payload, shouldUseRawPackets)
+						if err := r.runFastTx(ctx, b, tierRange, indexBase, tierPortIdx, targets, tgtIdx, txSenders, payload, shouldUseRawPackets); err != nil {
+							flushFailed = true
+						}
 						// runFastTx returns early on cancellation; propagate it so we do
 						// not re-open the worker sockets for every remaining retry.
 						select {
@@ -1151,6 +1159,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 							synPacer.onCongestion()
 						}
 						gologger.Debug().Msgf("final flush failed: %s\n", err)
+						flushFailed = true
 					}
 				}
 
@@ -1168,12 +1177,11 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 			}
 		}
 
-		// Reaching here with the budget intact means every target was probed, so
-		// -port-state can derive filtered counts. A cancel, whether -max-runtime
-		// or an interrupt, leaves the flag clear and the counts unknown.
-		if ctx.Err() == nil {
-			r.scanFinished.Store(true)
-		}
+		// Reaching here with the budget intact and no queued probe left unsent
+		// means every target was probed, so -port-state can derive filtered counts.
+		// A cancel, whether -max-runtime or an interrupt, or a failed final flush
+		// leaves the flag clear and the counts unknown.
+		r.finishSendPhase(ctx.Err(), flushFailed)
 
 		// Sending is done; ending the budget here keeps warm-up and -sV from
 		// tripping a false "results are partial" warning.
@@ -1258,6 +1266,15 @@ func (r *Runner) GetTargetIps(ipsCallback func() ([]*net.IPNet, []string)) (targ
 	}
 
 	return targets, targetsV4, targetsV6, targetsWithPort, nil
+}
+
+// finishSendPhase records that the send phase reached its end with the budget
+// intact and every queued probe transmitted. A cancelled scan or a failed final
+// flush leaves probes unsent, so no derived filtered counts are reported.
+func (r *Runner) finishSendPhase(ctxErr error, flushFailed bool) {
+	if ctxErr == nil && !flushFailed {
+		r.scanFinished.Store(true)
+	}
 }
 
 func (r *Runner) ShowScanResultOnExit() {
@@ -1349,7 +1366,7 @@ func (r *Runner) ConnectVerification() {
 				limiter.Take()
 				results = append(results, r.scanner.ConnectVerify(hostResult.IP, []*port.Port{p})...)
 			}
-			if len(results) < len(hostResult.Ports) {
+			if len(results) < len(hostResult.Ports) && r.countFiltered {
 				// Verification did not confirm every open port, so this host's
 				// coverage is unknown: -port-state must not call it filtered.
 				r.verifyDroppedHosts.Store(hostResult.IP, struct{}{})

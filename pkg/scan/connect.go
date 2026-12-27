@@ -51,20 +51,13 @@ func IsRefused(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || isPlatformRefused(err)
 }
 
-// IsLocalExhaustion reports whether a dial failed because this machine ran out
-// of sockets or source ports. It is narrower than IsLocalDialFailure: the
-// exhaustion counter and its warning use this one, because a permission failure
-// is a different problem.
-func IsLocalExhaustion(err error) bool {
-	return isLocalExhaustion(err)
-}
-
 // IsLocalDialFailure reports whether a dial failed on this machine rather than
 // at the target: no sockets or source ports left, or no permission to open one.
 // Either way the probe never left, so a host that saw only these has an unknown
 // port state rather than a filtered one.
 func IsLocalDialFailure(err error) bool {
-	return isLocalExhaustion(err) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES)
+	return isLocalExhaustion(err) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) ||
+		isPlatformPermissionDenied(err)
 }
 
 func (s *Scanner) countLocalFailure(err error) {

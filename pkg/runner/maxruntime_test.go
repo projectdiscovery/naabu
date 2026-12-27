@@ -95,6 +95,17 @@ func TestMaxRuntimeWarmupDoesNotWarn(t *testing.T) {
 	require.True(t, r.scanFinished.Load(), "a scan that ran inside its budget was fully probed")
 }
 
+// A failed final flush leaves queued raw SYN probes unsent, so the scan must
+// not derive filtered counts for the hosts they belong to.
+func TestFinalFlushFailureLeavesTheScanUnfinished(t *testing.T) {
+	r := &Runner{}
+	r.finishSendPhase(nil, true)
+	require.False(t, r.scanFinished.Load(), "a failed final flush left probes unsent")
+
+	r.finishSendPhase(nil, false)
+	require.True(t, r.scanFinished.Load(), "a clean send phase was fully probed")
+}
+
 // A budget that expires while probes are still being sent leaves targets
 // unprobed, and -port-state has to know that before it counts silent hosts.
 func TestMaxRuntimeLeavesTheScanUnfinished(t *testing.T) {

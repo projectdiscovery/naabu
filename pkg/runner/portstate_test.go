@@ -120,6 +120,19 @@ func TestWriteNmapXMLPortStates(t *testing.T) {
 	require.Equal(t, []xmlExtraPorts{newXMLExtraPorts("closed", "reset", collapseThreshold+1)}, collapsed.Ports.Extra)
 }
 
+func TestWriteNmapXMLFilteredOnlyHostReason(t *testing.T) {
+	hosts := []nmapHostData{{ip: "203.0.113.9", filtered: 2}}
+	var buf bytes.Buffer
+	start := time.Unix(1_700_000_000, 0)
+	require.NoError(t, writeNmapXML(&buf, hosts, ConnectScan, start, start.Add(time.Second)))
+
+	var run xmlRun
+	require.NoError(t, xml.Unmarshal(buf.Bytes(), &run))
+	require.Len(t, run.Hosts, 1)
+	require.Equal(t, "no-response", run.Hosts[0].Status.Reason)
+	require.Equal(t, []xmlExtraPorts{newXMLExtraPorts("filtered", "no-response", 2)}, run.Hosts[0].Ports.Extra)
+}
+
 func TestWriteGreppablePortStates(t *testing.T) {
 	hosts := []nmapHostData{
 		{ip: "203.0.113.7", ports: tcpPorts(80), closed: tcpPorts(22), filtered: 997},

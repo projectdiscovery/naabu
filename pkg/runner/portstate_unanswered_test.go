@@ -222,10 +222,16 @@ func TestPortStatesSDKCheckpointUnknown(t *testing.T) {
 	r.enableFilteredCount(nil)
 	require.False(t, r.countFiltered, "an index set by hand skips hosts too")
 
-	r2 := newConnectRunner(t)
-	r2.options.PortState = true
-	r2.options.ResumeCfg = &ResumeCfg{Retry: 1}
-	r2.startedAtCheckpoint = true
+	r2, err := NewRunner(&Options{
+		Host:      []string{"192.0.2.1"},
+		Ports:     "80",
+		ScanType:  ConnectScan,
+		IPVersion: []string{"4"},
+		PortState: true,
+		ResumeCfg: &ResumeCfg{Retry: 1},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = r2.Close() })
 	r2.enableFilteredCount(nil)
 	require.False(t, r2.countFiltered, "a retry already behind the run skips whole passes")
 }
@@ -250,8 +256,8 @@ func TestPortStatesFailedSendIsUnknownCoverage(t *testing.T) {
 	require.Equal(t, 1, states["192.0.2.2"].filtered)
 }
 
-// Without -port-state nothing reads the coverage records, so a failed probe must
-// not fill a map nobody will look at.
+// Without a derived filtered count nothing reads the coverage records, so a
+// failed probe must not fill a map nobody will look at.
 func TestUnknownCoverageOnlyRecordedForPortState(t *testing.T) {
 	r := newConnectRunner(t)
 	r.options.PortState = false
@@ -259,6 +265,14 @@ func TestUnknownCoverageOnlyRecordedForPortState(t *testing.T) {
 	require.False(t, r.hadUnknownProbes("192.0.2.1"), "no record is kept for a flag that is off")
 
 	r.options.PortState = true
+	r.options.Proxy = "socks5://127.0.0.1:1080"
+	r.enableFilteredCount(nil)
 	r.recordUnknownCoverage("192.0.2.2")
-	require.True(t, r.hadUnknownProbes("192.0.2.2"))
+	require.False(t, r.hadUnknownProbes("192.0.2.2"), "no record is kept when no filtered count is derived")
+
+	r2 := newConnectRunner(t)
+	r2.options.PortState = true
+	r2.enableFilteredCount(nil)
+	r2.recordUnknownCoverage("192.0.2.3")
+	require.True(t, r2.hadUnknownProbes("192.0.2.3"))
 }

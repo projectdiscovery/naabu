@@ -66,14 +66,18 @@ func closeTxSenders(senders []*SYNSender) {
 // indexBase offsets this tier's local indices into the global index space so
 // shard slicing stays disjoint across tiers. See porttiers.go.
 func (r *Runner) runFastTx(ctx context.Context, b *blackrock.BlackRock, rng, indexBase int64, tierPortIdx []int,
-	targets []*net.IPNet, tgtIdx *targetIndex, senders []*SYNSender, payload string, raw bool) {
+	targets []*net.IPNet, tgtIdx *targetIndex, senders []*SYNSender, payload string, raw bool) error {
 
 	n := len(senders)
 	if n == 0 {
-		return
+		return nil
 	}
 
-	var wg sync.WaitGroup
+	var (
+		wg       sync.WaitGroup
+		flushMu  sync.Mutex
+		flushErr error
+	)
 	for w := 0; w < n; w++ {
 		wg.Add(1)
 		go func(worker int, sender *SYNSender) {
@@ -94,6 +98,11 @@ func (r *Runner) runFastTx(ctx context.Context, b *blackrock.BlackRock, rng, ind
 					pace.onCongestion()
 				}
 				gologger.Debug().Msgf("tx worker %d final flush failed: %s\n", worker, err)
+				flushMu.Lock()
+				if flushErr == nil {
+					flushErr = err
+				}
+				flushMu.Unlock()
 			}
 		}(w, senders[w])
 	}
@@ -101,6 +110,7 @@ func (r *Runner) runFastTx(ctx context.Context, b *blackrock.BlackRock, rng, ind
 
 	// Drain any fallback (IPv6/connect) probes handed off to handleHostPort.
 	r.wgscan.Wait()
+	return flushErr
 }
 
 // rateForWorker splits the configured global rate without dropping the
