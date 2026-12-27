@@ -378,6 +378,10 @@ func ParseOptions() *Options {
 		if err := flagSet.MergeConfigFile(cfgFile); err != nil {
 			gologger.Fatal().Msgf("Could not read config: %s\n", err)
 		}
+		// The health check reports on the config file through the flag set, and its
+		// own default path is not the one this run resolved, so tell it which file
+		// was actually read.
+		flagSet.SetConfigFilePaths(cfgFile)
 	}
 
 	targets, err := positionalTargets(flagSet.CommandLine.Args())
