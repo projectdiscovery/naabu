@@ -3,6 +3,7 @@ package runner
 import (
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
+	"github.com/projectdiscovery/naabu/v2/pkg/result"
 )
 
 // -sD reports the name a port number carries. The table is deliberately small:
@@ -64,6 +65,9 @@ func (r *Runner) namePorts(ports []*port.Port) {
 	if !r.options.ServiceDiscovery {
 		return
 	}
+	if r.templatePorts == nil {
+		r.templatePorts = make(map[*port.Port]struct{}, len(ports))
+	}
 	for _, p := range ports {
 		r.namePort(p)
 		if p != nil {
@@ -105,4 +109,25 @@ func (r *Runner) namePort(p *port.Port) {
 		p.Service = &port.Service{}
 	}
 	p.Service.Name = name
+}
+
+// nameStoredResults names every port already stored in scanResults before the
+// final output reads it. Some scan paths store ports without a receive event,
+// such as raw UDP responses, and verification replaces the result with copies.
+func (r *Runner) nameStoredResults(scanResults *result.Result) {
+	if !r.options.ServiceDiscovery || scanResults == nil {
+		return
+	}
+	for hostResult := range scanResults.GetIPsPorts() {
+		for _, p := range hostResult.Ports {
+			before := ""
+			if p.Service != nil {
+				before = p.Service.Name
+			}
+			r.namePort(p)
+			if p.Service != nil && p.Service.Name != before {
+				scanResults.UpdatePortService(hostResult.IP, p)
+			}
+		}
+	}
 }

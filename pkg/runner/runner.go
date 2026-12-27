@@ -284,7 +284,6 @@ func NewRunner(options *Options) (*Runner, error) {
 	runner.scanner = scanner
 	runner.options.ScanType = scanner.ScanType
 
-	runner.templatePorts = make(map[*port.Port]struct{}, len(ports))
 	runner.scanner.Ports = ports
 	// -sD names the ports before any probe is sent: the scanner shares these
 	// pointers with every host, so naming them later would race, and naming them
@@ -379,13 +378,6 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 	if r.options.ServiceVersion && r.scanner.ListenHandler.Phase.Is(scan.HostDiscovery) {
 		return
 	}
-	// In --verify mode the results streamed during the scan are unverified. Drop
-	// them here (this also covers the raw SYN path, whose TCPResultWorker calls
-	// OnReceive unconditionally) so only the verified replay reaches stdout and the
-	// unique cache, keeping stdout consistent with the file output.
-	if r.options.Verify && !r.verifyReplay.Load() {
-		return
-	}
 	if !ipMatchesIpVersions(hostResult.IP, r.options.IPVersion...) {
 		return
 	}
@@ -394,6 +386,14 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 	// or UDP response, a passive source, an explicit host:port target. Those are
 	// named here, before the live output and the store see them.
 	r.nameResultPorts(hostResult.Ports)
+
+	// In --verify mode the results streamed during the scan are unverified. Drop
+	// them here (this also covers the raw SYN path, whose TCPResultWorker calls
+	// OnReceive unconditionally) so only the verified replay reaches stdout and the
+	// unique cache, keeping stdout consistent with the file output.
+	if r.options.Verify && !r.verifyReplay.Load() {
+		return
+	}
 
 	dt, err := r.hostsForIP(hostResult.IP)
 	if err != nil {
@@ -1473,6 +1473,7 @@ func (r *Runner) handleHostPort(ctx context.Context, host, payload string, p *po
 			r.scanner.ScanResults.AddClosedPort(host, p)
 		}
 		if open && err == nil {
+			r.nameResultPorts([]*port.Port{p})
 			r.scanner.ScanResults.AddPort(host, p)
 			// ignore OnReceive when verification is enabled
 			if r.options.Verify {
@@ -1731,7 +1732,9 @@ func (r *Runner) consumeServiceResults(resultCh <-chan fingerprint.StreamResult)
 		delete(r.fpHosts, key)
 		r.fpMu.Unlock()
 		if r.fpOutput && hr != nil {
-			hr.Ports[0].Service = sr.Service
+			if sr.Service != nil {
+				hr.Ports[0].Service = sr.Service
+			}
 			r.writeOutput(nil, hr)
 		}
 		if sr.Service == nil {
@@ -1798,6 +1801,9 @@ func (r *Runner) handleOutput(scanResults *result.Result) {
 // Callers serialize incremental writes through the fingerprint result consumer.
 func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostResult) {
 	incremental := completed != nil
+	if !incremental {
+		r.nameStoredResults(scanResults)
+	}
 	if incremental && completed.MacAddress == "" {
 		if ip := net.ParseIP(completed.IP); ip != nil && ip.IsPrivate() {
 			mac, cached := r.fpMACs[completed.IP]
