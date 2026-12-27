@@ -123,7 +123,7 @@ func TestPortStatesIncompleteScanReportsNoFilteredHosts(t *testing.T) {
 func TestPortStatesResumedCheckpointUnknown(t *testing.T) {
 	r := newConnectRunner(t)
 	r.options.PortState = true
-	r.options.ResumeCfg = &ResumeCfg{Index: 64, Seed: 1234}
+	r.options.ResumeCfg = &ResumeCfg{Index: 64, Seed: 1234, resumed: true}
 	r.enableFilteredCount(nil)
 
 	require.False(t, r.countFiltered, "a run that skipped hosts cannot count filtered ports")
@@ -158,4 +158,56 @@ func TestPortStatesLocalFailureHostUnknown(t *testing.T) {
 
 	require.Equal(t, -1, states["192.0.2.1"].filtered, "the probe never left this machine")
 	require.Equal(t, 1, states["192.0.2.2"].filtered, "an ordinary silent host is still filtered")
+}
+
+// A checkpoint can carry a retry count instead of an index: the passes before it
+// were never probed by this run, so the counts stay unknown for that too.
+func TestPortStatesResumedRetryUnknown(t *testing.T) {
+	r := newConnectRunner(t)
+	r.options.PortState = true
+	r.options.ResumeCfg = &ResumeCfg{Retry: 1, resumed: true}
+	r.enableFilteredCount(nil)
+
+	require.False(t, r.countFiltered, "a resumed run cannot count filtered ports")
+}
+
+// --verify drops the open ports it could not confirm, which removes the host
+// from the result. It answered, so it must not be reported as filtered.
+func TestPortStatesVerifyDroppedHostUnknown(t *testing.T) {
+	r := newConnectRunner(t)
+	r.countFiltered = true
+	r.scanFinished.Store(true)
+	r.options.PortState = true
+	r.options.IPVersion = []string{"4"}
+	r.scanner.Ports = []*port.Port{{Port: 80, Protocol: protocol.TCP}}
+
+	_, network, err := net.ParseCIDR("192.0.2.0/30")
+	require.NoError(t, err)
+	r.scanTargets4 = []*net.IPNet{network}
+	r.verifyDroppedHosts.Store("192.0.2.1", struct{}{})
+
+	states := r.computePortStates(result.NewResult())
+
+	require.Equal(t, -1, states["192.0.2.1"].filtered, "the port answered before verification")
+	require.Equal(t, 1, states["192.0.2.2"].filtered, "an ordinary silent host is still filtered")
+}
+
+// A reused Runner hands the next enumeration the same result object, so the
+// memoized view has to be dropped with the other per-enumeration state.
+func TestResetPortStatesCache(t *testing.T) {
+	r := newConnectRunner(t)
+	r.countFiltered = true
+	r.scanFinished.Store(true)
+	r.options.PortState = true
+	r.options.IPVersion = []string{"4"}
+	r.scanner.Ports = []*port.Port{{Port: 80, Protocol: protocol.TCP}}
+
+	res := result.NewResult()
+	res.AddClosedPort("192.0.2.1", &port.Port{Port: 80, Protocol: protocol.TCP})
+	require.Equal(t, 0, r.portStates(res)["192.0.2.1"].filtered, "the completed scan probed its one port")
+
+	// The next enumeration interrupted itself: same result object, new state.
+	r.resetPortStatesCache()
+	r.scanFinished.Store(false)
+	require.Equal(t, -1, r.portStates(res)["192.0.2.1"].filtered, "the cached view must not outlive the scan that built it")
 }

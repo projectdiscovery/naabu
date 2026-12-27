@@ -82,6 +82,10 @@ type Runner struct {
 	// (socket or source-port exhaustion). Their ports were not tested, so they
 	// keep an unknown filtered count. See addUnansweredHosts.
 	localFailureHosts sync.Map
+	// verifyDroppedHosts holds the hosts whose open ports --verify did not
+	// confirm. Their entry disappears from the result, so without this they look
+	// like hosts that answered nothing. See addUnansweredHosts.
+	verifyDroppedHosts sync.Map
 	// portStatesFor and portStatesCache memoize portStates for one result set,
 	// since the console, file and nmap outputs all need the same view.
 	portStatesMu    sync.Mutex
@@ -560,6 +564,10 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 	// finished scan of its own derives filtered counts, an interrupted one does not.
 	r.scanFinished.Store(false)
 	r.localFailureHosts.Clear()
+	r.verifyDroppedHosts.Clear()
+	// The port-state view is memoized per result object; a reused Runner can
+	// hand the next enumeration the same object, so drop the cached counts.
+	r.resetPortStatesCache()
 
 	if privileges.IsPrivileged && r.options.ScanType == SynScan {
 		// Set values if those were specified via cli, errors are fatal
@@ -1326,6 +1334,11 @@ func (r *Runner) ConnectVerification() {
 			for _, p := range hostResult.Ports {
 				limiter.Take()
 				results = append(results, r.scanner.ConnectVerify(hostResult.IP, []*port.Port{p})...)
+			}
+			if len(results) < len(hostResult.Ports) {
+				// Verification did not confirm every open port, so this host's
+				// coverage is unknown: -port-state must not call it filtered.
+				r.verifyDroppedHosts.Store(hostResult.IP, struct{}{})
 			}
 			verifiedResult.SetPorts(hostResult.IP, results)
 			// PortThreshold marks a host Low after truncating its scan. Keep that

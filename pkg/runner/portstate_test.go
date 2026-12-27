@@ -63,11 +63,18 @@ func TestPortStatesFilteredUnknown(t *testing.T) {
 		"smart scan":      func(r *Runner) { r.options.SmartScan = true; r.enableFilteredCount(nil) },
 		"ip:port targets": func(r *Runner) { r.enableFilteredCount([]string{"203.0.113.7:80"}) },
 		"shard":           func(r *Runner) { r.options.ShardTotal = 2; r.enableFilteredCount(nil) },
+		"proxy":           func(r *Runner) { r.options.Proxy = "socks5://127.0.0.1:1080"; r.enableFilteredCount(nil) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			runner := newConnectRunner(t)
 			runner.options.PortState = true
 			setup(runner)
+
+			// A replay would add every probed target, so give it some.
+			_, network, err := net.ParseCIDR("203.0.113.0/29")
+			require.NoError(t, err)
+			runner.scanTargets4 = []*net.IPNet{network}
+			runner.scanFinished.Store(true)
 
 			res := result.NewResult()
 			res.AddPort("203.0.113.7", &port.Port{Port: 80, Protocol: protocol.TCP})

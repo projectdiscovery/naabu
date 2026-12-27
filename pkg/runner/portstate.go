@@ -41,10 +41,13 @@ type hostPortStates struct {
 // space, so any of them would make the count wrong.
 func (r *Runner) enableFilteredCount(targetsWithPort []string) {
 	r.countFiltered = r.options.PortState && !r.options.SmartScan && len(targetsWithPort) == 0 && r.options.ShardTotal <= 1 &&
-		// A resumed run starts at a checkpoint index and never probes the hosts
-		// before it, and the checkpoint carries no earlier answers: a host it
-		// skipped would look silent.
-		(r.options.ResumeCfg == nil || r.options.ResumeCfg.Index == 0)
+		// Through a proxy a failed dial cannot be told from a dead proxy, so
+		// every target would look silent.
+		r.options.Proxy == "" &&
+		// A resumed run starts from a checkpoint and never probes the hosts or
+		// retries before it, and the checkpoint carries no earlier answers: a
+		// host it skipped would look silent.
+		(r.options.ResumeCfg == nil || !r.options.ResumeCfg.resumed)
 }
 
 // portStates returns the -port-state view of every host with an open or
@@ -84,7 +87,7 @@ func (r *Runner) computePortStates(scanResults *result.Result) map[string]hostPo
 		// -port-threshold stops probing a host early and a local dial failure
 		// means the probe never left this machine, so neither host was tested on
 		// every port and neither gets a count.
-		if scanResults.HasSkipped(ip) || r.hadLocalFailure(ip) {
+		if scanResults.HasSkipped(ip) || r.hadUnknownProbes(ip) {
 			continue
 		}
 		probed := allTCP
@@ -141,7 +144,7 @@ func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResult
 				}
 				// A probe that failed on this machine never reached the target,
 				// so this host was not tested either.
-				if r.hadLocalFailure(ip) {
+				if r.hadUnknownProbes(ip) {
 					states[ip] = hostPortStates{filtered: -1}
 					continue
 				}
@@ -151,11 +154,24 @@ func (r *Runner) addUnansweredHosts(states map[string]hostPortStates, scanResult
 	}
 }
 
-// hadLocalFailure reports whether a probe of this host failed on this machine
-// instead of reaching it.
-func (r *Runner) hadLocalFailure(ip string) bool {
-	_, failed := r.localFailureHosts.Load(ip)
-	return failed
+// hadUnknownProbes reports whether this host's ports were not all tested: a
+// probe failed on this machine instead of reaching it, or --verify did not
+// confirm the ports that answered.
+func (r *Runner) hadUnknownProbes(ip string) bool {
+	if _, failed := r.localFailureHosts.Load(ip); failed {
+		return true
+	}
+	_, dropped := r.verifyDroppedHosts.Load(ip)
+	return dropped
+}
+
+// resetPortStatesCache drops the memoized view so the next enumeration computes
+// its own counts instead of reusing the previous scan's.
+func (r *Runner) resetPortStatesCache() {
+	r.portStatesMu.Lock()
+	defer r.portStatesMu.Unlock()
+	r.portStatesFor = nil
+	r.portStatesCache = nil
 }
 
 // probedTCPPorts counts the tcp ports in the scan list, and those of them a

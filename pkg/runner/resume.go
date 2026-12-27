@@ -34,6 +34,10 @@ type ResumeCfg struct {
 	Retry int   `json:"retry"`
 	Seed  int64 `json:"seed"`
 	Index int64 `json:"index"`
+	// resumed records that this run loaded a checkpoint, so it probes only part
+	// of the (host, port) space and cannot tell a silent host from an unprobed
+	// one. See enableFilteredCount.
+	resumed bool
 }
 
 // NewResumeCfg creates a new scan progression structure
@@ -74,6 +78,7 @@ func (resumeCfg *ResumeCfg) ConfigureResume() error {
 	if err != nil {
 		return err
 	}
+	resumeCfg.resumed = true
 	return nil
 }
 
