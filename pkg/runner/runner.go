@@ -576,7 +576,9 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 	r.verifyDroppedHosts.Clear()
 	// A raw SYN dropped before it left this machine (IPv6, or IPv4 off the fast
 	// sender) is unknown coverage too, as a failed fast send already is.
-	scan.SetSynDropHook(r.recordUnknownCoverage)
+	if r.scanner != nil && r.scanner.ListenHandler != nil {
+		r.scanner.ListenHandler.OnSynDrop = r.recordUnknownCoverage
+	}
 	// The port-state view is memoized per result object; a reused Runner can
 	// hand the next enumeration the same object, so drop the cached counts.
 	r.resetPortStatesCache()
