@@ -56,6 +56,9 @@ type portStatesView struct {
 	// target whose hosts are kept as a range, which is the work this view
 	// exists to avoid, and the tests read it to prove that.
 	walked int
+	// exceptionChecks counts the comparisons the per-target exception search
+	// made, so a test can hold that search to a logarithmic cost per target.
+	exceptionChecks int
 }
 
 // state returns the port states of one host.
@@ -176,7 +179,7 @@ func (r *Runner) addUnansweredHosts(states *portStatesView, scanResults *result.
 	// A host that differs is collected once, so only the targets that hold one
 	// are walked: a single unknown-probe host in a /32 must not make the replay
 	// walk a silent /8 that holds none.
-	exceptions := r.exceptionIPs(scanResults)
+	exceptions := newExceptionSet(r.exceptionIPs(scanResults))
 	for _, targets := range [][]*net.IPNet{r.scanTargets4, r.scanTargets6} {
 		for _, target := range targets {
 			// The send phase sizes a target by its address count in a signed
@@ -186,7 +189,7 @@ func (r *Runner) addUnansweredHosts(states *portStatesView, scanResults *result.
 			if target == nil || !canReplayTarget(target) {
 				continue
 			}
-			if uniform && !targetHoldsException(target, exceptions) {
+			if uniform && !exceptions.holdsAny(states, target) {
 				// One count for the whole target and nothing to except: the
 				// range is kept without walking its addresses.
 				if allTCP > 0 {
@@ -250,15 +253,85 @@ func (r *Runner) exceptionIPs(scanResults *result.Result) []string {
 	return ips
 }
 
-// targetHoldsException reports whether any of these hosts is inside the target,
-// which is what decides whether its addresses have to be walked.
-func targetHoldsException(target *net.IPNet, exceptions []string) bool {
-	for _, ip := range exceptions {
-		if parsed := net.ParseIP(ip); parsed != nil && target.Contains(parsed) {
+// exceptionSet holds the hosts whose count differs from their target's, sorted
+// so a target can ask whether it holds one without comparing every host: a scan
+// of many targets and many exceptions would otherwise compare each target
+// against each exception.
+type exceptionSet struct {
+	ips []net.IP
+}
+
+func newExceptionSet(hosts []string) exceptionSet {
+	ips := make([]net.IP, 0, len(hosts))
+	for _, host := range hosts {
+		parsed := net.ParseIP(host)
+		if parsed == nil {
+			continue
+		}
+		ips = append(ips, parsed.To16())
+	}
+	sort.Slice(ips, func(i, j int) bool { return bytes.Compare(ips[i], ips[j]) < 0 })
+	return exceptionSet{ips: ips}
+}
+
+// holdsAny reports whether any of these hosts is inside the target. The
+// addresses of a network are a contiguous run in the sorted order, so the search
+// looks only at that window.
+func (e exceptionSet) holdsAny(states *portStatesView, target *net.IPNet) bool {
+	if len(e.ips) == 0 {
+		return false
+	}
+	network := target.IP.To16()
+	if network == nil {
+		return false
+	}
+	last := lastAddressOf(target)
+	if last == nil {
+		return false
+	}
+	// The first host at or after the network address.
+	start := sort.Search(len(e.ips), func(i int) bool {
+		states.exceptionChecks++
+		return bytes.Compare(e.ips[i], network) >= 0
+	})
+	for i := start; i < len(e.ips); i++ {
+		states.exceptionChecks++
+		if bytes.Compare(e.ips[i], last) > 0 {
+			return false
+		}
+		if target.Contains(e.ips[i]) {
 			return true
 		}
 	}
 	return false
+}
+
+// lastAddressOf returns the last address of a network, in the 16-byte form the
+// exception set is sorted in. An IPv4 mask is widened to that form first.
+func lastAddressOf(target *net.IPNet) net.IP {
+	ip := target.IP.To16()
+	if ip == nil {
+		return nil
+	}
+	mask := target.Mask
+	if len(mask) == net.IPv4len {
+		wide := make(net.IPMask, net.IPv6len)
+		for i := 0; i < 10; i++ {
+			wide[i] = 0xff
+		}
+		wide[10], wide[11] = 0xff, 0xff
+		copy(wide[12:], mask)
+		mask = wide
+	}
+	if len(mask) != len(ip) {
+		return nil
+	}
+	last := make(net.IP, len(ip))
+	copy(last, ip)
+	for i := range last {
+		last[i] |= ^mask[i]
+	}
+	return last
 }
 
 // forEachPortState calls fn for every host the view reports, applying the same

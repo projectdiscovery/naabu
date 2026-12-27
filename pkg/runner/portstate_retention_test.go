@@ -150,3 +150,34 @@ func TestExceptionHostDoesNotMakeOtherTargetsWalk(t *testing.T) {
 	require.Equal(t, -1, stateOf(t, states, "192.0.2.9").filtered)
 	require.Equal(t, 1, stateOf(t, states, "10.1.2.3").filtered, "the silent /8 keeps its count")
 }
+
+// A scan can have many targets and many exception hosts. Asking each target
+// whether it holds one must not compare it against every host: the sorted set
+// answers in a window, so the cost stays close to one search per target.
+func TestExceptionSearchIsNotPerTargetAndPerHost(t *testing.T) {
+	r := newConnectRunner(t)
+	r.options.PortState = true
+	r.countFiltered.Store(true)
+	r.scanFinished.Store(true)
+	r.scanner.Ports = []*port.Port{{Port: 80, Protocol: protocol.TCP}}
+
+	const targets = 2000
+	for i := 0; i < targets; i++ {
+		_, network, err := net.ParseCIDR(fmt.Sprintf("10.%d.%d.1/32", i/256, i%256))
+		require.NoError(t, err)
+		r.scanTargets4 = append(r.scanTargets4, network)
+	}
+	_, wide, err := net.ParseCIDR("192.0.2.0/24")
+	require.NoError(t, err)
+	r.scanTargets4 = append(r.scanTargets4, wide)
+	for i := 1; i <= 254; i++ {
+		r.recordUnknownCoverage(fmt.Sprintf("192.0.2.%d", i))
+	}
+
+	states := r.computePortStates(result.NewResult())
+
+	require.Equal(t, 256, states.walked, "only the target that holds the exceptions is visited")
+	require.Len(t, states.silent, targets+1, "every target keeps a range")
+	require.Less(t, states.exceptionChecks, targets*25,
+		"the per-target search is logarithmic in the exception hosts, not one comparison per host")
+}
