@@ -142,6 +142,8 @@ func TestPortStatesResumedCheckpointUnknown(t *testing.T) {
 
 	states := r.computePortStates(result.NewResult())
 	require.Empty(t, states.known, "without a derived count only hosts that answered are reported")
+	require.Empty(t, states.silent, "a resumed run replayed no range")
+	require.Empty(t, states.overrides, "a resumed run kept no per-host count")
 }
 
 // A probe that failed on this machine never reached the target. That host was

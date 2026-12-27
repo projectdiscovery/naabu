@@ -165,8 +165,10 @@ func (r *Runner) computePortStates(scanResults *result.Result) *portStatesView {
 // -port-threshold stopped it early, is kept on its own.
 func (r *Runner) addUnansweredHosts(states *portStatesView, scanResults *result.Result, allTCP, webTCP int) {
 	// A CDN rule makes the count depend on the host, so the target is walked and
-	// each address keeps its own count.
-	uniform := allTCP == webTCP
+	// each address keeps its own count. Without -exclude-cdn every host is
+	// allowed the full list (see canIScanIfCDN), so one count covers the target
+	// even when the list holds ports other than 80 and 443.
+	uniform := allTCP == webTCP || !r.options.ExcludeCDN
 	exceptions := r.hasAnyUnknownProbes() || scanResults.HasAnySkipped()
 	for _, targets := range [][]*net.IPNet{r.scanTargets4, r.scanTargets6} {
 		for _, target := range targets {
@@ -254,6 +256,18 @@ func (r *Runner) forEachPortState(states *portStatesView, fn func(ip string, s h
 	for ip, s := range states.known {
 		report(ip, s)
 	}
+	inRange := func(ip string) bool {
+		parsed := net.ParseIP(ip)
+		if parsed == nil {
+			return false
+		}
+		for _, silent := range states.silent {
+			if silent.target.Contains(parsed) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, silent := range states.silent {
 		stream, err := mapcidr.IPAddressesAsStream(silent.target.String())
 		if err != nil {
@@ -269,6 +283,18 @@ func (r *Runner) forEachPortState(states *portStatesView, fn func(ip string, s h
 			}
 			report(ip, hostPortStates{filtered: silent.filtered})
 		}
+	}
+	// An override outside every range belongs to a target whose count depends on
+	// the host, which keeps no range at all: without this its hosts would be
+	// dropped from every output.
+	for ip, s := range states.overrides {
+		if _, known := states.known[ip]; known {
+			continue
+		}
+		if inRange(ip) {
+			continue
+		}
+		report(ip, s)
 	}
 }
 
