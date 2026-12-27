@@ -96,8 +96,6 @@ func (options *Options) ValidateOptions() error {
 	if options.Threads == 0 {
 		options.Threads = DefaultThreadsNum
 	}
-	// A negative -c is refused by the check that lands with #1949; zero still
-	// means the default here so an Options built without flags validates.
 	if options.Retries == 0 {
 		options.Retries = DefaultRetriesSynScan
 	}
@@ -127,6 +125,20 @@ func (options *Options) ValidateOptions() error {
 	}
 	if options.ServiceVersionTimeout < 0 {
 		return fmt.Errorf("invalid -sV-timeout %s (must not be negative; 0 uses the default)", options.ServiceVersionTimeout)
+	}
+
+	if options.Threads < 0 {
+		// A negative -c was clamped to an effectively unlimited worker pool by
+		// the sizedwaitgroup constructor, so a mistyped value raised concurrency
+		// instead of lowering it.
+		return fmt.Errorf("invalid threads %d (must be greater than zero, 0 = default)", options.Threads)
+	}
+
+	if options.Rate < 0 {
+		// The limiter stores its rate as a uint32, so a negative -rate wrapped to
+		// a near-infinite budget: a typo turned the rate limit off instead of
+		// being rejected.
+		return fmt.Errorf("invalid rate %d (must be greater than zero)", options.Rate)
 	}
 
 	if options.Rate == 0 {

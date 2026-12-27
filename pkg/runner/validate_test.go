@@ -485,3 +485,37 @@ func TestMetricsPortZeroDoesNotEnableStats(t *testing.T) {
 	require.False(t, options.EnableProgressBar, "-mp 0 must leave the stats endpoint off")
 	require.NoError(t, options.ValidateOptions(), "a passive scan with -mp 0 is valid")
 }
+
+// A negative -rate reached the limiter as uint(-1), which the uint32 it stores
+// turned into a near-infinite budget, and a negative -c was clamped to an
+// effectively unlimited worker pool. Both silently disabled the limit the flag
+// was meant to set.
+func TestValidateRejectsNegativeRateAndThreads(t *testing.T) {
+	base := Options{
+		Host:     []string{"example.com"},
+		Rate:     1000,
+		DnsOrder: "l",
+		ScanType: ConnectScan,
+	}
+
+	t.Run("negative rate", func(t *testing.T) {
+		o := base
+		o.Rate = -1
+		assert.ErrorContains(t, o.ValidateOptions(), "rate")
+	})
+	t.Run("negative threads", func(t *testing.T) {
+		o := base
+		o.Threads = -1
+		assert.ErrorContains(t, o.ValidateOptions(), "threads")
+	})
+	t.Run("zero threads still means default", func(t *testing.T) {
+		o := base
+		o.Threads = 0
+		assert.Nil(t, o.ValidateOptions())
+	})
+	t.Run("positive values still pass", func(t *testing.T) {
+		o := base
+		o.Threads = 4
+		assert.Nil(t, o.ValidateOptions())
+	})
+}
