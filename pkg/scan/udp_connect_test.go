@@ -97,21 +97,35 @@ func TestConnectPortUDPClosedPortIsClosed(t *testing.T) {
 	require.False(t, open)
 }
 
-// The socks5 dialer carries only the tcp networks, so a UDP probe must keep its
-// direct socket. Before this, every UDP port was reported closed as soon as a
-// proxy was configured, because the dial itself failed.
-func TestConnectPortUDPProbesDirectlyWithProxySet(t *testing.T) {
-	udpPort := udpResponder(t, []byte("pong"))
+// With -proxy set a UDP probe must not leave the host from its own address:
+// the socks5 dialer carries only tcp, so the probe fails before it is sent and
+// the target never sees the scanner's address.
+func TestConnectPortUDPNotSentDirectlyWithProxySet(t *testing.T) {
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	got := make(chan struct{}, 1)
+	go func() {
+		buf := make([]byte, 2048)
+		if _, _, readErr := conn.ReadFrom(buf); readErr == nil {
+			got <- struct{}{}
+		}
+	}()
 
 	dialer, err := proxy.SOCKS5("tcp", "127.0.0.1:1", nil, proxy.Direct)
 	require.NoError(t, err)
 
 	s := &Scanner{timeout: udpConnectTestTimeout, proxyDialer: dialer}
-	p := &port.Port{Port: udpPort, Protocol: protocol.UDP}
+	p := &port.Port{Port: conn.LocalAddr().(*net.UDPAddr).Port, Protocol: protocol.UDP}
 
 	open, err := s.ConnectPort("127.0.0.1", "", p, udpConnectTestTimeout)
-	require.NoError(t, err)
-	require.True(t, open, "a UDP port was reported closed because the probe went through the proxy")
+	require.Error(t, err)
+	require.False(t, open)
+	select {
+	case <-got:
+		t.Fatal("a UDP probe bypassed the proxy and reached the target directly")
+	case <-time.After(udpConnectTestTimeout):
+	}
 }
 
 // A reply larger than the read buffer is still a reply: windows reports it as a

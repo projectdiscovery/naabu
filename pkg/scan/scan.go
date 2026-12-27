@@ -524,12 +524,7 @@ func localAddrFor(lh *ListenHandler, host string, proto protocol.Protocol) net.A
 // probe silently takes a different egress path than the scan.
 func (s *Scanner) dialTarget(host string, p *port.Port, timeout time.Duration, fallbackUnbound bool) (net.Conn, error) {
 	hostport := net.JoinHostPort(host, fmt.Sprint(p.Port))
-	// The socks5 dialer only carries the tcp networks: a "udp" dial fails with
-	// "network not implemented" before a single probe leaves the host, so every
-	// UDP port looked closed when -proxy was set. Verification always dialled
-	// UDP directly for that reason; the scan now matches it instead of silently
-	// reporting nothing.
-	if s.proxyDialer == nil || p.Protocol == protocol.UDP {
+	if s.proxyDialer == nil {
 		dialer := net.Dialer{Timeout: timeout}
 		dialer.LocalAddr = localAddrFor(s.ListenHandler, host, p.Protocol)
 		conn, err := dialer.Dial(p.Protocol.String(), hostport)
