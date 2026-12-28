@@ -502,16 +502,19 @@ func (r *Runner) emitNmapFile(path string, write func(io.Writer) error) {
 	if dir := filepath.Dir(path); dir != "." && dir != "" {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			gologger.Error().Msgf("could not create output dir %s: %s\n", dir, err)
+			r.recordOutputError(fmt.Errorf("could not create output folder %s: %w", dir, err))
 			return
 		}
 	}
 	f, err := os.Create(path)
 	if err != nil {
 		gologger.Error().Msgf("could not create output file %s: %s\n", path, err)
+		r.recordOutputError(fmt.Errorf("could not create output file %s: %w", path, err))
 		return
 	}
 	defer func() { _ = f.Close() }()
 	if err := write(f); err != nil {
 		gologger.Error().Msgf("could not write output file %s: %s\n", path, err)
+		r.recordOutputError(fmt.Errorf("could not write output file %s: %w", path, err))
 	}
 }

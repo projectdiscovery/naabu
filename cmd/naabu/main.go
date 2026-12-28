@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -129,18 +130,47 @@ func main() {
 
 	// Start enumeration
 	if err := naabuRunner.RunEnumeration(ctx); err != nil {
+		// gologger.Fatal exits the process, so the runner is closed first: an
+		// OnClose callback flushes the last batch of a dashboard upload, and
+		// without this the failure path would drop it.
+		if closeErr := naabuRunner.Close(); closeErr != nil {
+			gologger.Error().Msgf("Couldn't close runner: %s\n", closeErr)
+		}
 		gologger.Fatal().Msgf("Could not run enumeration: %s\n", err)
 	}
+	if code := finishRun(naabuRunner, options); code != 0 {
+		os.Exit(code)
+	}
+}
 
-	defer func() {
-		if err := naabuRunner.Close(); err != nil {
-			gologger.Error().Msgf("Couldn't close runner: %s\n", err)
-		}
-		// On successful execution, cleanup resume config if needed
-		if options.ResumeCfg != nil {
-			options.ResumeCfg.CleanupResumeConfig()
-		}
-	}()
+// finishedRunner is the part of the runner finishRun needs.
+type finishedRunner interface {
+	OutputError() error
+	Close() error
+}
+
+// finishRun closes the runner and cleans up the resume config, then returns the
+// exit status. The scan keeps going when an output file cannot be created, so
+// the status is what tells a caller the file is missing: it is 1 then. The
+// runner is closed first either way, so OnClose still runs (it flushes the last
+// batch of a dashboard upload).
+func finishRun(naabuRunner finishedRunner, options *runner.Options) int {
+	outputErr := naabuRunner.OutputError()
+	if err := naabuRunner.Close(); err != nil {
+		gologger.Error().Msgf("Couldn't close runner: %s\n", err)
+	}
+	// The scan finished, so there is nothing to resume
+	if options.ResumeCfg != nil {
+		options.ResumeCfg.CleanupResumeConfig()
+	}
+	if outputErr != nil {
+		// straight to stderr: -silent lowers the logger to LevelSilent, which
+		// filters an Error message, and the failed path is what the run has to
+		// say even then
+		fmt.Fprintf(os.Stderr, "%s\n", outputErr)
+		return 1
+	}
+	return 0
 }
 
 // setupOptionalAssetUpload is used to setup optional asset upload

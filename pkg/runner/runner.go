@@ -138,8 +138,14 @@ type Runner struct {
 	fpCSVStdoutHeader bool
 	fpWaitMu          sync.Mutex
 	fpOutputOnce      sync.Once
-	fpMu              sync.Mutex
-	fpCancel          context.CancelFunc
+	// outputErr holds the first failure to create or write an output file or its
+	// folder. The scan keeps writing whatever it can, and the run reports the
+	// failure at its end: a caller that asked for a file and did not get one must
+	// not read the run as a success.
+	outputErr   atomic.Value
+	outputErrMu sync.Mutex
+	fpMu        sync.Mutex
+	fpCancel    context.CancelFunc
 	// probeDB is the parsed nmap-service-probes database, shared
 	// between service version detection (-sV) and the UDP probe
 	// injection path (-uP). It is nil until one of those features
@@ -610,6 +616,11 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 	// The port-state view is memoized per result object; a reused Runner can
 	// hand the next enumeration the same object, so drop the cached counts.
 	r.resetPortStatesCache()
+	// A reused Runner must not report the previous scan's output failure as this
+	// scan's: each enumeration keeps the first failure of its own.
+	r.outputErrMu.Lock()
+	r.outputErr = atomic.Value{}
+	r.outputErrMu.Unlock()
 
 	if privileges.IsPrivileged && r.options.ScanType == SynScan {
 		// Set values if those were specified via cli, errors are fatal
@@ -1888,6 +1899,27 @@ func (r *Runner) handleOutput(scanResults *result.Result) {
 	r.writeOutput(scanResults, nil)
 }
 
+// recordOutputError keeps the first failure to create the requested output, so
+// the run can report it once at its end instead of only logging it.
+func (r *Runner) recordOutputError(err error) {
+	r.outputErrMu.Lock()
+	defer r.outputErrMu.Unlock()
+	if r.outputErr.Load() == nil {
+		r.outputErr.Store(err)
+	}
+}
+
+// OutputError returns the first failure to create or write an output file (-o,
+// -oX, -oG) or its folder, or nil when the run wrote everything it was asked
+// to. The scan does not stop for it: under -oA the other writers can still
+// succeed, and the ports it found are still worth printing.
+func (r *Runner) OutputError() error {
+	if err, ok := r.outputErr.Load().(error); ok {
+		return err
+	}
+	return nil
+}
+
 // writeOutput shares formatting between completed endpoints and final results.
 // Callers serialize incremental writes through the fingerprint result consumer.
 func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostResult) {
@@ -1934,6 +1966,7 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 			mkdirErr := os.MkdirAll(outputFolder, 0700)
 			if mkdirErr != nil {
 				gologger.Error().Msgf("Could not create output folder %s: %s\n", outputFolder, mkdirErr)
+				r.recordOutputError(fmt.Errorf("could not create output folder %s: %w", outputFolder, mkdirErr))
 				outputReady = false
 			}
 		}
@@ -1949,6 +1982,7 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 			file, err = os.OpenFile(output, flags, 0666)
 			if err != nil {
 				gologger.Error().Msgf("Could not create file %s: %s\n", output, err)
+				r.recordOutputError(fmt.Errorf("could not create output file %s: %w", output, err))
 				file = nil
 			} else {
 				if r.fpOutput {
@@ -2132,6 +2166,7 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 					}
 					if err != nil {
 						gologger.Error().Msgf("Could not write results to file %s for %s: %s\n", output, host, err)
+						r.recordOutputError(fmt.Errorf("could not write results to file %s: %w", output, err))
 					}
 				}
 
@@ -2225,6 +2260,7 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 					}
 					if err != nil {
 						gologger.Error().Msgf("Could not write results to file %s for %s: %s\n", output, host, err)
+						r.recordOutputError(fmt.Errorf("could not write results to file %s: %w", output, err))
 					}
 				}
 
