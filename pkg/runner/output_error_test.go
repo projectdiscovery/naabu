@@ -1,9 +1,7 @@
 package runner
 
 import (
-	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
@@ -17,24 +15,18 @@ import (
 // for a file and checked the status read a lost result as a clean run. The
 // failure is kept on the runner and reported at the end.
 func TestWriteOutputReportsAFileItCouldNotCreate(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("a directory's mode does not stop a write on Windows")
-	}
-	if os.Geteuid() == 0 {
-		t.Skip("a directory the owner cannot write to does not stop root")
-	}
-	readOnly := t.TempDir()
-	require.NoError(t, os.Chmod(readOnly, 0o555))
-	t.Cleanup(func() { _ = os.Chmod(readOnly, 0o755) })
+	// an existing directory can never be opened as the output file, which fails
+	// the same way on every platform and for root
+	occupied := t.TempDir()
 
-	r := &Runner{options: &Options{Output: filepath.Join(readOnly, "out.txt")}}
+	r := &Runner{options: &Options{Output: occupied}}
 	found := result.NewResult()
 	found.AddPort("192.0.2.1", &port.Port{Port: 80, Protocol: protocol.TCP})
 
 	r.writeOutput(found, nil)
 
 	require.Error(t, r.OutputError(), "the run has to report the file it could not create")
-	require.NoFileExists(t, r.options.Output)
+	require.DirExists(t, r.options.Output)
 }
 
 // A file that is written is not a failure, and the run reports nothing.

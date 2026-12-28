@@ -616,6 +616,11 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 	// The port-state view is memoized per result object; a reused Runner can
 	// hand the next enumeration the same object, so drop the cached counts.
 	r.resetPortStatesCache()
+	// A reused Runner must not report the previous scan's output failure as this
+	// scan's: each enumeration keeps the first failure of its own.
+	r.outputErrMu.Lock()
+	r.outputErr = atomic.Value{}
+	r.outputErrMu.Unlock()
 
 	if privileges.IsPrivileged && r.options.ScanType == SynScan {
 		// Set values if those were specified via cli, errors are fatal
@@ -2161,6 +2166,7 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 					}
 					if err != nil {
 						gologger.Error().Msgf("Could not write results to file %s for %s: %s\n", output, host, err)
+						r.recordOutputError(fmt.Errorf("could not write results to file %s: %w", output, err))
 					}
 				}
 
@@ -2254,6 +2260,7 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 					}
 					if err != nil {
 						gologger.Error().Msgf("Could not write results to file %s for %s: %s\n", output, host, err)
+						r.recordOutputError(fmt.Errorf("could not write results to file %s: %w", output, err))
 					}
 				}
 

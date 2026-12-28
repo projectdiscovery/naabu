@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -129,6 +130,12 @@ func main() {
 
 	// Start enumeration
 	if err := naabuRunner.RunEnumeration(ctx); err != nil {
+		// gologger.Fatal exits the process, so the runner is closed first: an
+		// OnClose callback flushes the last batch of a dashboard upload, and
+		// without this the failure path would drop it.
+		if closeErr := naabuRunner.Close(); closeErr != nil {
+			gologger.Error().Msgf("Couldn't close runner: %s\n", closeErr)
+		}
 		gologger.Fatal().Msgf("Could not run enumeration: %s\n", err)
 	}
 	if code := finishRun(naabuRunner, options); code != 0 {
@@ -157,7 +164,10 @@ func finishRun(naabuRunner finishedRunner, options *runner.Options) int {
 		options.ResumeCfg.CleanupResumeConfig()
 	}
 	if outputErr != nil {
-		gologger.Error().Msgf("%s\n", outputErr)
+		// straight to stderr: -silent lowers the logger to LevelSilent, which
+		// filters an Error message, and the failed path is what the run has to
+		// say even then
+		fmt.Fprintf(os.Stderr, "%s\n", outputErr)
 		return 1
 	}
 	return 0
