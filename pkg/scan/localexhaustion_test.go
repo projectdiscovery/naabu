@@ -29,6 +29,7 @@ func TestIsLocalDialFailure(t *testing.T) {
 	require.True(t, IsLocalDialFailure(dialErr(syscall.EADDRNOTAVAIL)), "source ports exhausted")
 	require.True(t, IsLocalDialFailure(dialErr(syscall.EPERM)), "permission denied")
 	require.True(t, IsLocalDialFailure(dialErr(syscall.EACCES)), "access denied")
+	require.True(t, IsLocalDialFailure(dialErr(syscall.ENETUNREACH)), "no route to the address family: no probe left this machine")
 	require.False(t, IsLocalDialFailure(dialErr(syscall.ECONNREFUSED)), "a closed port is not local loss")
 	require.False(t, IsLocalDialFailure(nil))
 }

@@ -60,12 +60,15 @@ func IsLocalExhaustion(err error) bool {
 }
 
 // IsLocalDialFailure reports whether a dial failed on this machine rather than
-// at the target: no sockets or source ports left, or no permission to open one.
-// Either way the probe never left, so a host that saw only these has an unknown
-// port state rather than a filtered one.
+// at the target: no sockets or source ports left, no permission to open one, or
+// no route to the address family at all. Either way no probe reached the target,
+// so a host that saw only these has an unknown port state rather than a
+// filtered one. A machine without an IPv6 route answers every IPv6 connect with
+// ENETUNREACH before a packet leaves, and counting those as filtered reported a
+// host as silent when it was never asked.
 func IsLocalDialFailure(err error) bool {
 	return isLocalExhaustion(err) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) ||
-		isPlatformPermissionDenied(err)
+		errors.Is(err, syscall.ENETUNREACH) || isPlatformPermissionDenied(err) || isPlatformUnreachable(err)
 }
 
 func (s *Scanner) countLocalFailure(err error) {

@@ -25,3 +25,9 @@ func isPlatformAddrNotAvailable(err error) bool {
 func isPlatformPermissionDenied(err error) bool {
 	return errors.Is(err, windows.WSAEACCES)
 }
+
+// isPlatformUnreachable matches the Winsock code a dial returns when this
+// machine has no route to the address family.
+func isPlatformUnreachable(err error) bool {
+	return errors.Is(err, windows.WSAENETUNREACH)
+}
