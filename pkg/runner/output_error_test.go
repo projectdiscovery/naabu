@@ -1,0 +1,46 @@
+package runner
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/projectdiscovery/naabu/v2/pkg/port"
+	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
+	"github.com/projectdiscovery/naabu/v2/pkg/result"
+	"github.com/stretchr/testify/require"
+)
+
+// A -o file that cannot be created used to be logged and forgotten: the run
+// kept scanning, printed what it found, and exited 0, so a pipeline that asked
+// for a file and checked the status read a lost result as a clean run. The
+// failure is kept on the runner and reported at the end.
+func TestWriteOutputReportsAFileItCouldNotCreate(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a directory the owner cannot write to does not stop root")
+	}
+	readOnly := t.TempDir()
+	require.NoError(t, os.Chmod(readOnly, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(readOnly, 0o755) })
+
+	r := &Runner{options: &Options{Output: filepath.Join(readOnly, "out.txt")}}
+	found := result.NewResult()
+	found.AddPort("192.0.2.1", &port.Port{Port: 80, Protocol: protocol.TCP})
+
+	r.writeOutput(found, nil)
+
+	require.Error(t, r.OutputError(), "the run has to report the file it could not create")
+	require.NoFileExists(t, r.options.Output)
+}
+
+// A file that is written is not a failure, and the run reports nothing.
+func TestWriteOutputReportsNothingForAFileItWrote(t *testing.T) {
+	r := &Runner{options: &Options{Output: filepath.Join(t.TempDir(), "out.txt")}}
+	found := result.NewResult()
+	found.AddPort("192.0.2.1", &port.Port{Port: 80, Protocol: protocol.TCP})
+
+	r.writeOutput(found, nil)
+
+	require.NoError(t, r.OutputError(), "a file that was written is not a failure")
+	require.FileExists(t, r.options.Output)
+}

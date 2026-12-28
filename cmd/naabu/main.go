@@ -131,6 +131,11 @@ func main() {
 	if err := naabuRunner.RunEnumeration(ctx); err != nil {
 		gologger.Fatal().Msgf("Could not run enumeration: %s\n", err)
 	}
+	// The scan keeps going when the output file cannot be created, so the exit
+	// status is what tells a caller its -o file is missing.
+	if err := naabuRunner.OutputError(); err != nil {
+		gologger.Fatal().Msgf("%s\n", err)
+	}
 
 	defer func() {
 		if err := naabuRunner.Close(); err != nil {
