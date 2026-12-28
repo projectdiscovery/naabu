@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
-	"math"
 	"net"
 	"os"
 	"sort"
@@ -165,9 +164,6 @@ func (r *Runner) computePortStates(scanResults *result.Result) *portStatesView {
 // count. An address that differs, because its probes never left this machine or
 // -port-threshold stopped it early, is kept on its own.
 func (r *Runner) addUnansweredHosts(states *portStatesView, scanResults *result.Result, allTCP, webTCP int) {
-	if !r.sendPhaseCouldSize() {
-		return
-	}
 	// A CDN rule makes the count depend on the host, so the target is walked and
 	// each address keeps its own count. Without -exclude-cdn every host is
 	// allowed the full list (see canIScanIfCDN), so one count covers the target
@@ -393,36 +389,6 @@ func (r *Runner) forEachPortState(states *portStatesView, fn func(ip string, s h
 // nothing is sent, and a replay would report ports that were never probed.
 func canReplayTarget(target *net.IPNet) bool {
 	return int64(mapcidr.AddressCountIpnet(target)) > 0
-}
-
-// sendPhaseCouldSize reports whether the send loop could size every port tier
-// of this scan. It sizes a tier as the summed address count of every target
-// times the tier's port count in a signed 64-bit integer, so when that sum or
-// product overflows nothing is sent for any target, even one whose own count
-// fits, and no target of the scan can be replayed.
-func (r *Runner) sendPhaseCouldSize() bool {
-	var total uint64
-	for _, targets := range [][]*net.IPNet{r.scanTargets4, r.scanTargets6} {
-		for _, target := range targets {
-			if target == nil {
-				continue
-			}
-			count := mapcidr.AddressCountIpnet(target)
-			if total+count < total {
-				return false
-			}
-			total += count
-		}
-	}
-	if total > math.MaxInt64 {
-		return false
-	}
-	for _, tier := range buildPortTiers(r.scanner.Ports, !r.options.NoPortPriority) {
-		if n := uint64(len(tier)); n > 0 && total > math.MaxInt64/n {
-			return false
-		}
-	}
-	return true
 }
 
 // recordUnknownCoverage remembers a host with at least one probe that never left

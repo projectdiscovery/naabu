@@ -1026,6 +1026,9 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 				// regardless of how wide the range is. A single-tier plan reproduces
 				// the previous uniform ordering exactly. See porttiers.go.
 				tiers := buildPortTiers(r.scanner.Ports, !r.options.NoPortPriority)
+				if err := scanIndexFits(targetsCount, tiers); err != nil {
+					return err
+				}
 				if tiers.totalTiers() > 1 {
 					gologger.Debug().Msgf("Scanning in %d priority tiers\n", tiers.totalTiers())
 				}
