@@ -156,9 +156,16 @@ func parsePortsSlice(ranges []string) ([]*port.Port, error) {
 			}
 
 			portProtocol := protocol.TCP
-			if strings.HasPrefix(segment, "u:") {
-				portProtocol = protocol.UDP
-				segment = strings.TrimPrefix(segment, "u:")
+			// Protocol prefixes follow the nmap -p syntax, where they are
+			// written in uppercase (U:, T:). Accept either case.
+			if len(segment) >= 2 && segment[1] == ':' {
+				switch segment[0] {
+				case 'u', 'U':
+					portProtocol = protocol.UDP
+					segment = segment[2:]
+				case 't', 'T':
+					segment = segment[2:]
+				}
 			}
 
 			if strings.Contains(segment, "-") {
