@@ -511,13 +511,13 @@ func parsePorts(s string) *PortSet {
 		if idx := strings.IndexByte(part, '-'); idx > 0 {
 			lo, err1 := strconv.Atoi(part[:idx])
 			hi, err2 := strconv.Atoi(part[idx+1:])
-			if err1 == nil && err2 == nil {
+			if err1 == nil && err2 == nil && lo >= 1 && lo <= hi && hi <= 65535 {
 				for p := lo; p <= hi; p++ {
 					ps.Add(p)
 				}
 			}
 		} else {
-			if p, err := strconv.Atoi(part); err == nil {
+			if p, err := strconv.Atoi(part); err == nil && p >= 1 && p <= 65535 {
 				ps.Add(p)
 			}
 		}
