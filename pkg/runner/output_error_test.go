@@ -3,6 +3,7 @@ package runner
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
@@ -16,6 +17,9 @@ import (
 // for a file and checked the status read a lost result as a clean run. The
 // failure is kept on the runner and reported at the end.
 func TestWriteOutputReportsAFileItCouldNotCreate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a directory's mode does not stop a write on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("a directory the owner cannot write to does not stop root")
 	}
