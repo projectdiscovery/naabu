@@ -138,14 +138,14 @@ type Runner struct {
 	fpCSVStdoutHeader bool
 	fpWaitMu          sync.Mutex
 	fpOutputOnce      sync.Once
-	// outputErr holds the first failure to create the -o file or its folder. The
-	// scan keeps writing whatever it can, and the run reports the failure at its
-	// end: a caller that asked for a file and did not get one must not read the
-	// run as a success.
+	// outputErr holds the first failure to create or write an output file or its
+	// folder. The scan keeps writing whatever it can, and the run reports the
+	// failure at its end: a caller that asked for a file and did not get one must
+	// not read the run as a success.
 	outputErr   atomic.Value
 	outputErrMu sync.Mutex
-	fpMu              sync.Mutex
-	fpCancel          context.CancelFunc
+	fpMu        sync.Mutex
+	fpCancel    context.CancelFunc
 	// probeDB is the parsed nmap-service-probes database, shared
 	// between service version detection (-sV) and the UDP probe
 	// injection path (-uP). It is nil until one of those features
@@ -1894,8 +1894,6 @@ func (r *Runner) handleOutput(scanResults *result.Result) {
 	r.writeOutput(scanResults, nil)
 }
 
-// writeOutput shares formatting between completed endpoints and final results.
-// Callers serialize incremental writes through the fingerprint result consumer.
 // recordOutputError keeps the first failure to create the requested output, so
 // the run can report it once at its end instead of only logging it.
 func (r *Runner) recordOutputError(err error) {
@@ -1906,10 +1904,10 @@ func (r *Runner) recordOutputError(err error) {
 	}
 }
 
-// OutputError returns the first failure to create the -o file or its folder, or
-// nil when the run wrote everything it was asked to. The scan does not stop for
-// it: under -oA the other writers can still succeed, and the ports it found are
-// still worth printing.
+// OutputError returns the first failure to create or write an output file (-o,
+// -oX, -oG) or its folder, or nil when the run wrote everything it was asked
+// to. The scan does not stop for it: under -oA the other writers can still
+// succeed, and the ports it found are still worth printing.
 func (r *Runner) OutputError() error {
 	if err, ok := r.outputErr.Load().(error); ok {
 		return err
@@ -1917,6 +1915,8 @@ func (r *Runner) OutputError() error {
 	return nil
 }
 
+// writeOutput shares formatting between completed endpoints and final results.
+// Callers serialize incremental writes through the fingerprint result consumer.
 func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostResult) {
 	incremental := completed != nil
 	if !incremental {

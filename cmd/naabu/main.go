@@ -131,21 +131,36 @@ func main() {
 	if err := naabuRunner.RunEnumeration(ctx); err != nil {
 		gologger.Fatal().Msgf("Could not run enumeration: %s\n", err)
 	}
-	// The scan keeps going when the output file cannot be created, so the exit
-	// status is what tells a caller its -o file is missing.
-	if err := naabuRunner.OutputError(); err != nil {
-		gologger.Fatal().Msgf("%s\n", err)
+	if code := finishRun(naabuRunner, options); code != 0 {
+		os.Exit(code)
 	}
+}
 
-	defer func() {
-		if err := naabuRunner.Close(); err != nil {
-			gologger.Error().Msgf("Couldn't close runner: %s\n", err)
-		}
-		// On successful execution, cleanup resume config if needed
-		if options.ResumeCfg != nil {
-			options.ResumeCfg.CleanupResumeConfig()
-		}
-	}()
+// finishedRunner is the part of the runner finishRun needs.
+type finishedRunner interface {
+	OutputError() error
+	Close() error
+}
+
+// finishRun closes the runner and cleans up the resume config, then returns the
+// exit status. The scan keeps going when an output file cannot be created, so
+// the status is what tells a caller the file is missing: it is 1 then. The
+// runner is closed first either way, so OnClose still runs (it flushes the last
+// batch of a dashboard upload).
+func finishRun(naabuRunner finishedRunner, options *runner.Options) int {
+	outputErr := naabuRunner.OutputError()
+	if err := naabuRunner.Close(); err != nil {
+		gologger.Error().Msgf("Couldn't close runner: %s\n", err)
+	}
+	// The scan finished, so there is nothing to resume
+	if options.ResumeCfg != nil {
+		options.ResumeCfg.CleanupResumeConfig()
+	}
+	if outputErr != nil {
+		gologger.Error().Msgf("%s\n", outputErr)
+		return 1
+	}
+	return 0
 }
 
 // setupOptionalAssetUpload is used to setup optional asset upload

@@ -48,3 +48,43 @@ func TestWriteOutputReportsNothingForAFileItWrote(t *testing.T) {
 	require.NoError(t, r.OutputError(), "a file that was written is not a failure")
 	require.FileExists(t, r.options.Output)
 }
+
+// The nmap writers (-oX, -oG, and both under -oA) report a file they could not
+// create the same way -o does, so the run does not exit 0 without them.
+func TestWriteNmapFormatsReportsAFileItCouldNotCreate(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(o *Options, path string)
+	}{
+		{"xml", func(o *Options, path string) { o.XMLOutput = path }},
+		{"greppable", func(o *Options, path string) { o.GrepOutput = path }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := newConnectRunner(t)
+			// A directory where the file should go cannot be opened as a file.
+			path := t.TempDir()
+			tc.set(runner.options, path)
+			found := result.NewResult()
+			found.AddPort("192.0.2.1", &port.Port{Port: 80, Protocol: protocol.TCP})
+
+			runner.writeNmapFormats(found)
+
+			require.ErrorContains(t, runner.OutputError(), path)
+		})
+	}
+}
+
+func TestWriteNmapFormatsReportsNothingForFilesItWrote(t *testing.T) {
+	runner := newConnectRunner(t)
+	dir := t.TempDir()
+	runner.options.XMLOutput = filepath.Join(dir, "out.xml")
+	runner.options.GrepOutput = filepath.Join(dir, "out.gnmap")
+	found := result.NewResult()
+	found.AddPort("192.0.2.1", &port.Port{Port: 80, Protocol: protocol.TCP})
+
+	runner.writeNmapFormats(found)
+
+	require.NoError(t, runner.OutputError())
+	require.FileExists(t, runner.options.XMLOutput)
+	require.FileExists(t, runner.options.GrepOutput)
+}
