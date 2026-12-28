@@ -29,8 +29,10 @@ func TestPortStatesReportsFullyFilteredHost(t *testing.T) {
 
 	states := r.computePortStates(result.NewResult())
 
-	require.Len(t, states, 4, "every probed host should be reported")
-	for ip, s := range states {
+	require.Len(t, states.silent, 1, "the silent range is kept once, not per address")
+	require.Empty(t, states.known, "no host in it produced a result")
+	for _, ip := range []string{"192.0.2.0", "192.0.2.1", "192.0.2.2", "192.0.2.3"} {
+		s := stateOf(t, states, ip)
 		require.Equal(t, 1, s.filtered, "host %s was probed once and never answered", ip)
 		require.Empty(t, s.closed)
 	}
@@ -59,9 +61,9 @@ func TestPortStatesKeepsAnsweredHosts(t *testing.T) {
 
 	states := r.computePortStates(scanResults)
 
-	require.Len(t, states["192.0.2.1"].closed, 1, "the recorded closed port should survive")
-	require.Equal(t, 0, states["192.0.2.1"].filtered, "both probed ports answered")
-	require.Equal(t, 2, states["192.0.2.2"].filtered, "a silent host is filtered on every probed port")
+	require.Len(t, stateOf(t, states, "192.0.2.1").closed, 1, "the recorded closed port should survive")
+	require.Equal(t, 0, stateOf(t, states, "192.0.2.1").filtered, "both probed ports answered")
+	require.Equal(t, 2, stateOf(t, states, "192.0.2.2").filtered, "a silent host is filtered on every probed port")
 }
 
 // A -port-threshold host is skipped before every port is probed. --verify can
@@ -89,9 +91,10 @@ func TestPortStatesSkippedHostStaysUnknown(t *testing.T) {
 
 	states := r.computePortStates(scanResults)
 
-	require.Contains(t, states, "192.0.2.1")
-	require.Equal(t, -1, states["192.0.2.1"].filtered, "a skipped host's unprobed ports are unknown, not filtered")
-	require.Equal(t, 2, states["192.0.2.2"].filtered, "an ordinary silent host is still fully filtered")
+	_, reported := states.state("192.0.2.1")
+	require.True(t, reported)
+	require.Equal(t, -1, stateOf(t, states, "192.0.2.1").filtered, "a skipped host's unprobed ports are unknown, not filtered")
+	require.Equal(t, 2, stateOf(t, states, "192.0.2.2").filtered, "an ordinary silent host is still fully filtered")
 }
 
 // -max-runtime stops the send phase partway. The targets it never reached were
@@ -114,9 +117,9 @@ func TestPortStatesIncompleteScanReportsNoFilteredHosts(t *testing.T) {
 
 	states := r.computePortStates(scanResults)
 
-	require.Len(t, states, 1, "only the host that actually answered is reported")
-	require.Len(t, states["192.0.2.1"].closed, 1, "closed ports found before the stop are still reported")
-	require.Equal(t, -1, states["192.0.2.1"].filtered, "an incomplete scan cannot tell filtered from unprobed")
+	require.Len(t, states.known, 1, "only the host that actually answered is reported")
+	require.Len(t, stateOf(t, states, "192.0.2.1").closed, 1, "closed ports found before the stop are still reported")
+	require.Equal(t, -1, stateOf(t, states, "192.0.2.1").filtered, "an incomplete scan cannot tell filtered from unprobed")
 }
 
 // A resumed run starts at a checkpoint index. The checkpoint carries no earlier
@@ -138,7 +141,9 @@ func TestPortStatesResumedCheckpointUnknown(t *testing.T) {
 	r.scanTargets4 = []*net.IPNet{network}
 
 	states := r.computePortStates(result.NewResult())
-	require.Empty(t, states, "without a derived count only hosts that answered are reported")
+	require.Empty(t, states.known, "without a derived count only hosts that answered are reported")
+	require.Empty(t, states.silent, "a resumed run replayed no range")
+	require.Empty(t, states.overrides, "a resumed run kept no per-host count")
 }
 
 // A probe that failed on this machine never reached the target. That host was
@@ -158,8 +163,8 @@ func TestPortStatesLocalFailureHostUnknown(t *testing.T) {
 
 	states := r.computePortStates(result.NewResult())
 
-	require.Equal(t, -1, states["192.0.2.1"].filtered, "the probe never left this machine")
-	require.Equal(t, 1, states["192.0.2.2"].filtered, "an ordinary silent host is still filtered")
+	require.Equal(t, -1, stateOf(t, states, "192.0.2.1").filtered, "the probe never left this machine")
+	require.Equal(t, 1, stateOf(t, states, "192.0.2.2").filtered, "an ordinary silent host is still filtered")
 }
 
 // A checkpoint can carry a retry count instead of an index: the passes before it
@@ -190,8 +195,8 @@ func TestPortStatesVerifyDroppedHostUnknown(t *testing.T) {
 
 	states := r.computePortStates(result.NewResult())
 
-	require.Equal(t, -1, states["192.0.2.1"].filtered, "the port answered before verification")
-	require.Equal(t, 1, states["192.0.2.2"].filtered, "an ordinary silent host is still filtered")
+	require.Equal(t, -1, stateOf(t, states, "192.0.2.1").filtered, "the port answered before verification")
+	require.Equal(t, 1, stateOf(t, states, "192.0.2.2").filtered, "an ordinary silent host is still filtered")
 }
 
 // A reused Runner hands the next enumeration the same result object, so the
@@ -206,12 +211,12 @@ func TestResetPortStatesCache(t *testing.T) {
 
 	res := result.NewResult()
 	res.AddClosedPort("192.0.2.1", &port.Port{Port: 80, Protocol: protocol.TCP})
-	require.Equal(t, 0, r.portStates(res)["192.0.2.1"].filtered, "the completed scan probed its one port")
+	require.Equal(t, 0, stateOf(t, r.portStates(res), "192.0.2.1").filtered, "the completed scan probed its one port")
 
 	// The next enumeration interrupted itself: same result object, new state.
 	r.resetPortStatesCache()
 	r.scanFinished.Store(false)
-	require.Equal(t, -1, r.portStates(res)["192.0.2.1"].filtered, "the cached view must not outlive the scan that built it")
+	require.Equal(t, -1, stateOf(t, r.portStates(res), "192.0.2.1").filtered, "the cached view must not outlive the scan that built it")
 }
 
 // An SDK caller can fill ResumeCfg directly instead of loading a resume file,
@@ -254,8 +259,8 @@ func TestPortStatesFailedSendIsUnknownCoverage(t *testing.T) {
 	r.unknownCoverage.Store("192.0.2.1", struct{}{})
 
 	states := r.computePortStates(result.NewResult())
-	require.Equal(t, -1, states["192.0.2.1"].filtered, "the SYN never left this machine")
-	require.Equal(t, 1, states["192.0.2.2"].filtered)
+	require.Equal(t, -1, stateOf(t, states, "192.0.2.1").filtered, "the SYN never left this machine")
+	require.Equal(t, 1, stateOf(t, states, "192.0.2.2").filtered)
 }
 
 // Without a derived filtered count nothing reads the coverage records, so a
@@ -294,11 +299,12 @@ func TestPortStatesSkipsTargetWithZeroAddressCount(t *testing.T) {
 	require.NoError(t, err)
 	r.scanTargets6 = []*net.IPNet{network}
 
-	done := make(chan map[string]hostPortStates, 1)
+	done := make(chan *portStatesView, 1)
 	go func() { done <- r.computePortStates(result.NewResult()) }()
 	select {
 	case states := <-done:
-		require.Empty(t, states, "no probe was sent to the /64, so no host is reported")
+		require.Empty(t, states.known, "no probe was sent to the /64, so no host is reported")
+		require.Empty(t, states.silent, "no probe was sent to the /64, so nothing is replayed")
 	case <-time.After(5 * time.Second):
 		t.Fatal("the replay walked the /64 instead of skipping it")
 	}

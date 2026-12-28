@@ -408,15 +408,12 @@ func (r *Runner) collectNmapHosts(scanResults *result.Result) []nmapHostData {
 
 // addPortStates merges -port-state results into hosts, adding the hosts that
 // answered only with resets.
-func (r *Runner) addPortStates(hosts []nmapHostData, states map[string]hostPortStates) []nmapHostData {
+func (r *Runner) addPortStates(hosts []nmapHostData, states *portStatesView) []nmapHostData {
 	index := make(map[string]int, len(hosts))
 	for i, h := range hosts {
 		index[h.ip] = i
 	}
-	for ip, s := range states {
-		if !ipMatchesIpVersions(ip, r.options.IPVersion...) {
-			continue
-		}
+	r.forEachPortState(states, func(ip string, s hostPortStates) {
 		i, ok := index[ip]
 		if !ok {
 			hosts = append(hosts, nmapHostData{ip: ip, hostname: r.primaryHostname(ip)})
@@ -424,7 +421,7 @@ func (r *Runner) addPortStates(hosts []nmapHostData, states map[string]hostPortS
 		}
 		hosts[i].closed = s.closed
 		hosts[i].filtered = max(s.filtered, 0)
-	}
+	})
 	return hosts
 }
 

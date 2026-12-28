@@ -498,6 +498,18 @@ func (r *Result) AddSkipped(ip string) {
 	r.skipped[ip] = struct{}{}
 }
 
+// SkippedIPs returns the ips that were skipped, so a caller can tell which
+// targets hold one without walking every address of every target.
+func (r *Result) SkippedIPs() []string {
+	r.RLock()
+	defer r.RUnlock()
+	ips := make([]string, 0, len(r.skipped))
+	for ip := range r.skipped {
+		ips = append(ips, ip)
+	}
+	return ips
+}
+
 // HasSkipped checks if an ip has been skipped
 func (r *Result) HasSkipped(ip string) bool {
 	r.RLock()

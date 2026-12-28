@@ -51,11 +51,11 @@ func TestPortStatesCountsFiltered(t *testing.T) {
 	res.AddSkipped("203.0.113.9")
 
 	states := runner.portStates(res)
-	require.Len(t, states, 3)
-	require.Equal(t, 2, states["203.0.113.7"].filtered, "4 tcp probes, 1 open, 1 closed")
-	require.Len(t, states["203.0.113.7"].closed, 1)
-	require.Equal(t, 3, states["203.0.113.8"].filtered)
-	require.Equal(t, -1, states["203.0.113.9"].filtered, "a -port-threshold host was not fully probed")
+	require.Len(t, states.known, 3)
+	require.Equal(t, 2, stateOf(t, states, "203.0.113.7").filtered, "4 tcp probes, 1 open, 1 closed")
+	require.Len(t, stateOf(t, states, "203.0.113.7").closed, 1)
+	require.Equal(t, 3, stateOf(t, states, "203.0.113.8").filtered)
+	require.Equal(t, -1, stateOf(t, states, "203.0.113.9").filtered, "a -port-threshold host was not fully probed")
 }
 
 func TestPortStatesFilteredUnknown(t *testing.T) {
@@ -81,8 +81,8 @@ func TestPortStatesFilteredUnknown(t *testing.T) {
 			res.AddClosedPort("203.0.113.8", &port.Port{Port: 22, Protocol: protocol.TCP})
 
 			states := runner.portStates(res)
-			require.Len(t, states, 1, "only hosts with closed ports are reported")
-			require.Equal(t, -1, states["203.0.113.8"].filtered)
+			require.Len(t, states.known, 1, "only hosts with closed ports are reported")
+			require.Equal(t, -1, stateOf(t, states, "203.0.113.8").filtered)
 		})
 	}
 }
@@ -161,7 +161,7 @@ func TestOutputPortStatesJSON(t *testing.T) {
 	t.Cleanup(func() { _ = file.Close() })
 
 	header := true
-	states := map[string]hostPortStates{"203.0.113.8": {closed: tcpPorts(22, 23), filtered: 5}}
+	states := &portStatesView{known: map[string]hostPortStates{"203.0.113.8": {closed: tcpPorts(22, 23), filtered: 5}}}
 	runner.outputPortStates(states, file, &header, &header)
 
 	data, err := os.ReadFile(file.Name())
@@ -201,4 +201,13 @@ func TestHandleHostPortClosed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// stateOf returns one host's port states from the view, failing when the host is
+// not reported at all.
+func stateOf(t *testing.T, states *portStatesView, ip string) hostPortStates {
+	t.Helper()
+	s, ok := states.state(ip)
+	require.True(t, ok, "host %s is in the -port-state view", ip)
+	return s
 }

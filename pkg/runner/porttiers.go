@@ -1,6 +1,9 @@
 package runner
 
 import (
+	"fmt"
+	"math"
+
 	"github.com/projectdiscovery/naabu/v2/pkg/port"
 )
 
@@ -43,6 +46,24 @@ func (t portTiers) totalTiers() int { return len(t) }
 // When priority ordering is disabled, or when every port falls in the same tier,
 // the result is a single tier holding the identity permutation - which makes the
 // scan loop behave exactly as it did before tiering existed.
+// scanIndexFits reports whether every port tier of this scan fits the signed
+// 64-bit index the send loop builds: it sizes a tier as the summed address count
+// of every target times the tier's port count, and an overflow there means the
+// index covers nothing that was asked for. The scan is refused before a probe is
+// sent, rather than probed in part and then reported as if the rest was silent.
+func scanIndexFits(targetsCount uint64, tiers portTiers) error {
+	for _, tier := range tiers {
+		portsCount := uint64(len(tier))
+		if portsCount == 0 {
+			continue
+		}
+		if targetsCount > math.MaxInt64/portsCount {
+			return fmt.Errorf("scan too large: %d targets across %d ports does not fit the scan index, so narrow the target set or the port range", targetsCount, portsCount)
+		}
+	}
+	return nil
+}
+
 func buildPortTiers(ports []*port.Port, prioritize bool) portTiers {
 	identity := func() portTiers {
 		all := make([]int, len(ports))
