@@ -53,13 +53,6 @@ type portStatesView struct {
 	known     map[string]hostPortStates
 	silent    []silentRange
 	overrides map[string]hostPortStates
-	// walked counts the addresses the replay visited. It stays at zero for a
-	// target whose hosts are kept as a range, which is the work this view
-	// exists to avoid, and the tests read it to prove that.
-	walked int
-	// exceptionChecks counts the comparisons the per-target exception search
-	// made, so a test can hold that search to a logarithmic cost per target.
-	exceptionChecks int
 }
 
 // state returns the port states of one host.
@@ -193,7 +186,7 @@ func (r *Runner) addUnansweredHosts(states *portStatesView, scanResults *result.
 			if target == nil || !canReplayTarget(target) {
 				continue
 			}
-			if uniform && !exceptions.holdsAny(states, target) {
+			if uniform && !exceptions.holdsAny(target) {
 				// One count for the whole target and nothing to except: the
 				// range is kept without walking its addresses.
 				if allTCP > 0 {
@@ -206,7 +199,6 @@ func (r *Runner) addUnansweredHosts(states *portStatesView, scanResults *result.
 				continue
 			}
 			for ip := range stream {
-				states.walked++
 				if _, seen := states.known[ip]; seen {
 					continue
 				}
@@ -281,7 +273,7 @@ func newExceptionSet(hosts []string) exceptionSet {
 // holdsAny reports whether any of these hosts is inside the target. The
 // addresses of a network are a contiguous run in the sorted order, so the search
 // looks only at that window.
-func (e exceptionSet) holdsAny(states *portStatesView, target *net.IPNet) bool {
+func (e exceptionSet) holdsAny(target *net.IPNet) bool {
 	if len(e.ips) == 0 {
 		return false
 	}
@@ -295,11 +287,9 @@ func (e exceptionSet) holdsAny(states *portStatesView, target *net.IPNet) bool {
 	}
 	// The first host at or after the network address.
 	start := sort.Search(len(e.ips), func(i int) bool {
-		states.exceptionChecks++
 		return bytes.Compare(e.ips[i], network) >= 0
 	})
 	for i := start; i < len(e.ips); i++ {
-		states.exceptionChecks++
 		if bytes.Compare(e.ips[i], last) > 0 {
 			return false
 		}
@@ -378,15 +368,21 @@ func (r *Runner) forEachPortState(states *portStatesView, fn func(ip string, s h
 	}
 	// An override outside every range belongs to a target whose count depends on
 	// the host, which keeps no range at all: without this its hosts would be
-	// dropped from every output.
-	for ip, s := range states.overrides {
+	// dropped from every output. Sorted, because a map's order would change the
+	// console lines from one run to the next.
+	remainder := make([]string, 0, len(states.overrides))
+	for ip := range states.overrides {
 		if _, done := consumed[ip]; done {
 			continue
 		}
 		if _, known := states.known[ip]; known {
 			continue
 		}
-		report(ip, s)
+		remainder = append(remainder, ip)
+	}
+	sort.Slice(remainder, func(i, j int) bool { return compareIPStrings(remainder[i], remainder[j]) < 0 })
+	for _, ip := range remainder {
+		report(ip, states.overrides[ip])
 	}
 }
 

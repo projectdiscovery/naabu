@@ -510,14 +510,6 @@ func (r *Result) SkippedIPs() []string {
 	return ips
 }
 
-// HasAnySkipped reports whether any ip was skipped, which lets a caller avoid
-// walking a whole range when no host in it can differ.
-func (r *Result) HasAnySkipped() bool {
-	r.RLock()
-	defer r.RUnlock()
-	return len(r.skipped) > 0
-}
-
 // HasSkipped checks if an ip has been skipped
 func (r *Result) HasSkipped(ip string) bool {
 	r.RLock()

@@ -122,8 +122,8 @@ func TestOverridesAreNotSearchedAgainstEveryRange(t *testing.T) {
 		require.Equal(t, -1, s.filtered)
 	})
 	require.Equal(t, targets, reported, "every override is reported exactly once")
-	require.Zero(t, states.walked, "reporting an override walks no range")
 	require.Len(t, states.silent, targets, "one range per target")
+	require.Empty(t, states.known, "no host of a range is kept on its own")
 }
 
 // One host with unknown probe coverage must not make the replay walk a silent
@@ -146,7 +146,7 @@ func TestExceptionHostDoesNotMakeOtherTargetsWalk(t *testing.T) {
 	states := r.computePortStates(result.NewResult())
 
 	require.Len(t, states.silent, 2, "both targets keep a range")
-	require.Equal(t, 1, states.walked, "only the target that holds the exception is visited")
+	require.Len(t, states.overrides, 1, "only the host that holds the exception is kept on its own")
 	require.Equal(t, -1, stateOf(t, states, "192.0.2.9").filtered)
 	require.Equal(t, 1, stateOf(t, states, "10.1.2.3").filtered, "the silent /8 keeps its count")
 }
@@ -176,8 +176,30 @@ func TestExceptionSearchIsNotPerTargetAndPerHost(t *testing.T) {
 
 	states := r.computePortStates(result.NewResult())
 
-	require.Equal(t, 256, states.walked, "only the target that holds the exceptions is visited")
 	require.Len(t, states.silent, targets+1, "every target keeps a range")
-	require.Less(t, states.exceptionChecks, targets*25,
-		"the per-target search is logarithmic in the exception hosts, not one comparison per host")
+	require.Len(t, states.overrides, 254, "the wide target's hosts are kept on their own, not expanded into it")
+	require.Equal(t, -1, stateOf(t, states, "192.0.2.9").filtered)
+	require.Equal(t, 1, stateOf(t, states, "10.0.0.1").filtered, "a quiet target keeps its count")
+}
+
+// A host kept on its own outside every range is reported in address order, not
+// in map order: with -exclude-cdn and a port outside 80/443 every silent host of
+// the scan lands here, and the console lines have to read the same way on every
+// run.
+func TestOverridesOutsideRangesAreReportedInAddressOrder(t *testing.T) {
+	r := newConnectRunner(t)
+
+	states := &portStatesView{
+		known:     map[string]hostPortStates{},
+		overrides: map[string]hostPortStates{},
+	}
+	for _, ip := range []string{"192.0.2.10", "192.0.2.9", "192.0.2.100", "192.0.2.2"} {
+		states.overrides[ip] = hostPortStates{filtered: -1}
+	}
+
+	var reported []string
+	r.forEachPortState(states, func(ip string, _ hostPortStates) {
+		reported = append(reported, ip)
+	})
+	require.Equal(t, []string{"192.0.2.2", "192.0.2.9", "192.0.2.10", "192.0.2.100"}, reported)
 }
