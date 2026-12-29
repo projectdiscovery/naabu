@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/pkg/errors"
 	"github.com/projectdiscovery/gologger"
 	fileutil "github.com/projectdiscovery/utils/file"
 	permissionutil "github.com/projectdiscovery/utils/permission"
@@ -66,17 +67,22 @@ func (resumeCfg *ResumeCfg) SaveResumeConfig() error {
 
 // ConfigureResume read the resume config file
 func (resumeCfg *ResumeCfg) ConfigureResume() error {
+	gologger.Info().Msg("Resuming from save checkpoint")
+	return resumeCfg.configureResumeFrom(DefaultResumeFilePath())
+}
+
+// configureResumeFrom loads the checkpoint at path. Every error names path, so
+// a truncated checkpoint points the user at the file to fix or delete.
+func (resumeCfg *ResumeCfg) configureResumeFrom(path string) error {
 	resumeCfg.Lock()
 	defer resumeCfg.Unlock()
 
-	gologger.Info().Msg("Resuming from save checkpoint")
-	file, err := os.ReadFile(DefaultResumeFilePath())
+	file, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return errors.Wrapf(err, "could not read resume checkpoint %s", path)
 	}
-	err = json.Unmarshal(file, resumeCfg)
-	if err != nil {
-		return err
+	if err := json.Unmarshal(file, resumeCfg); err != nil {
+		return errors.Wrapf(err, "could not parse resume checkpoint %s", path)
 	}
 	resumeCfg.resumed = true
 	return nil
