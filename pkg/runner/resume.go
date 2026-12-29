@@ -71,10 +71,8 @@ func (resumeCfg *ResumeCfg) ConfigureResume() error {
 	return resumeCfg.configureResumeFrom(DefaultResumeFilePath())
 }
 
-// configureResumeFrom loads a checkpoint at path. The path is part of every
-// error: a checkpoint that cannot be parsed used to fail with the decoder's own
-// message and nothing else, so a run that resumed from a truncated file said
-// "invalid character 'o' in literal null" and named no file.
+// configureResumeFrom loads the checkpoint at path. Every error names path, so
+// a truncated checkpoint points the user at the file to fix or delete.
 func (resumeCfg *ResumeCfg) configureResumeFrom(path string) error {
 	resumeCfg.Lock()
 	defer resumeCfg.Unlock()
