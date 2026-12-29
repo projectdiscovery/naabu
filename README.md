@@ -224,10 +224,13 @@ hackerone.com:8443
 hackerone.com:8080
 ```
 
-The ports to scan for on the host can be specified via `-p` parameter (udp ports must be expressed as `u:port`). It takes nmap format ports and runs enumeration on them.
+The ports to scan for on the host can be specified via `-p` parameter. It takes nmap format ports and runs enumeration on them. UDP ports can be written with the existing lowercase prefix (`u:53`) or with nmap's uppercase protocol qualifier (`U:53`). `T:` selects TCP the same way.
+
+A lowercase `u:` or `t:` applies only to that comma-separated segment, so `-p u:53,80` still scans UDP 53 and TCP 80. An uppercase `U:` or `T:` follows nmap and stays in effect until the next uppercase qualifier, so `-p U:53,111,137,T:21-25,80,139` scans those UDP ports and then those TCP ports. When a lowercase prefix appears in the middle of such a list, it affects only its own segment and the carried uppercase protocol resumes after it (`-p U:53,t:80,111` scans UDP 53, TCP 80, and UDP 111).
 
 ```sh
 naabu -p 80,443,21-23,u:53 -host hackerone.com
+naabu -p U:53,111,137,T:80,443 -host hackerone.com
 ```
 
 For UDP scans, you can specify a custom payload to send using the `-cp` or `--connect-payload` flag. This is particularly useful for UDP services that require specific data to respond:

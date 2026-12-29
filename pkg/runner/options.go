@@ -581,22 +581,26 @@ func (options *Options) hasPortList() bool {
 }
 
 // hasUDPPorts reports whether the user's port specification includes at least
-// one UDP port (i.e. a segment starting with "u:"). This is used at validation
-// time, before ParsePorts has expanded the port list, so we inspect the raw
-// strings rather than the parsed []*port.Port slice.
+// one UDP port (a "u:" or "U:" prefix). This is used at validation time, before
+// ParsePorts has expanded the port list, so we inspect the raw strings rather
+// than the parsed []*port.Port slice.
 func (options *Options) hasUDPPorts() bool {
 	// Check inline -p flag
-	if strings.Contains(options.Ports, "u:") {
+	if portSpecHasUDPPrefix(options.Ports) {
 		return true
 	}
 	// Check -pf (ports file) entries — each element may itself be a
-	// comma-separated list, so we search for the "u:" prefix in the joined string.
+	// comma-separated list, so we search for a UDP prefix in each entry.
 	for _, pf := range options.PortsFile {
-		if strings.Contains(pf, "u:") {
+		if portSpecHasUDPPrefix(pf) {
 			return true
 		}
 	}
 	return false
+}
+
+func portSpecHasUDPPrefix(spec string) bool {
+	return strings.Contains(spec, "u:") || strings.Contains(spec, "U:")
 }
 
 // readsStdin reports whether targets are read from stdin. As in httpx, stdin
