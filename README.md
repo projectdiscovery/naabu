@@ -228,6 +228,8 @@ The ports to scan for on the host can be specified via `-p` parameter. It takes 
 
 A lowercase `u:` or `t:` applies only to that comma-separated segment, so `-p u:53,80` still scans UDP 53 and TCP 80. An uppercase `U:` or `T:` follows nmap and stays in effect until the next uppercase qualifier, so `-p U:53,111,137,T:21-25,80,139` scans those UDP ports and then those TCP ports. When a lowercase prefix appears in the middle of such a list, it affects only its own segment and the carried uppercase protocol resumes after it (`-p U:53,t:80,111` scans UDP 53, TCP 80, and UDP 111).
 
+`-exclude-ports`/`-ep` is read on its own, so a carried `U:` in `-p` does not apply to the exclusion list and UDP exclusions need their own prefix. For example, `-p U:53,111 -ep 111` still scans UDP 111 because the exclusion is TCP 111, while `-p U:53,111 -ep U:111` excludes UDP 111.
+
 ```sh
 naabu -p 80,443,21-23,u:53 -host hackerone.com
 naabu -p U:53,111,137,T:80,443 -host hackerone.com

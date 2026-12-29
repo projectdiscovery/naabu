@@ -123,6 +123,34 @@ func TestParsePortsExcludeAndTopPortsProtocolPrefix(t *testing.T) {
 		}
 	})
 
+	// -ep is parsed on its own, so an unprefixed exclusion is TCP even when
+	// -p carried U:. UDP exclusions need their own prefix.
+	t.Run("unprefixed exclude does not inherit carried udp from -p", func(t *testing.T) {
+		got, err := ParsePorts(&Options{
+			Ports:        "U:53,111",
+			ExcludePorts: goflags.StringSlice{"111"},
+		})
+		if err != nil {
+			t.Fatalf("ParsePorts returned error: %s", err)
+		}
+		want := []string{"53/udp", "111/udp"}
+		if fmt.Sprint(formatParsedPorts(got)) != fmt.Sprint(want) {
+			t.Fatalf("ParsePorts = %v, want %v", formatParsedPorts(got), want)
+		}
+
+		got, err = ParsePorts(&Options{
+			Ports:        "U:53,111",
+			ExcludePorts: goflags.StringSlice{"U:111"},
+		})
+		if err != nil {
+			t.Fatalf("ParsePorts returned error: %s", err)
+		}
+		want = []string{"53/udp"}
+		if fmt.Sprint(formatParsedPorts(got)) != fmt.Sprint(want) {
+			t.Fatalf("ParsePorts = %v, want %v", formatParsedPorts(got), want)
+		}
+	})
+
 	t.Run("exclude lowercase udp does not carry", func(t *testing.T) {
 		got, err := ParsePorts(&Options{
 			Ports:        "U:53,111",
