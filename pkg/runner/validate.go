@@ -359,7 +359,7 @@ func (options *Options) configureOutput() {
 // but host discovery option was requested
 func (options *Options) configureHostDiscovery(ports []*port.Port) {
 	// if no more than two ports are specified as input, reduce time and scan directly
-	if len(ports) <= 2 && options.WithHostDiscovery {
+	if len(ports) <= 2 && options.WithHostDiscovery && !options.OnlyHostDiscovery {
 		gologger.Info().Msgf("Host discovery disabled: no more than two ports were specified")
 		options.WithHostDiscovery = false
 	}

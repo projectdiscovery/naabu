@@ -1,11 +1,15 @@
 package runner
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/projectdiscovery/gologger"
+	"github.com/projectdiscovery/gologger/levels"
+	"github.com/projectdiscovery/gologger/writer"
 	"github.com/projectdiscovery/naabu/v2/pkg/privileges"
 	"github.com/projectdiscovery/utils/errkit"
 	"github.com/stretchr/testify/assert"
@@ -518,4 +522,42 @@ func TestValidateRejectsNegativeRateAndThreads(t *testing.T) {
 		o.Threads = 4
 		assert.Nil(t, o.ValidateOptions())
 	})
+}
+
+func TestConfigureHostDiscoveryTwoPortThreshold(t *testing.T) {
+	tests := []struct {
+		name     string
+		ports    string
+		with     bool
+		only     bool
+		wantWith bool
+		wantLog  bool
+	}{
+		{name: "one port turns host discovery off", ports: "80", with: true, wantWith: false, wantLog: true},
+		{name: "two ports turn host discovery off", ports: "80,443", with: true, wantWith: false, wantLog: true},
+		{name: "three ports keep host discovery", ports: "80,443,8080", with: true, wantWith: true, wantLog: false},
+		{name: "two ports with host discovery off log nothing", ports: "80,443", with: false, wantWith: false, wantLog: false},
+		{name: "only host discovery keeps host discovery on", ports: "80,443", with: true, only: true, wantWith: true, wantLog: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := &bytes.Buffer{}
+			gologger.DefaultLogger.SetWriter(captureWriter{buf: buf})
+			gologger.DefaultLogger.SetMaxLevel(levels.LevelInfo)
+			t.Cleanup(func() {
+				gologger.DefaultLogger.SetWriter(writer.NewCLI())
+				gologger.DefaultLogger.SetMaxLevel(levels.LevelInfo)
+			})
+			ports, err := parsePortsList(tc.ports)
+			require.NoError(t, err)
+			o := Options{WithHostDiscovery: tc.with, OnlyHostDiscovery: tc.only}
+			o.configureHostDiscovery(ports)
+			assert.Equal(t, tc.wantWith, o.WithHostDiscovery)
+			if tc.wantLog {
+				assert.Contains(t, buf.String(), "Host discovery disabled: no more than two ports were specified")
+			} else {
+				assert.NotContains(t, buf.String(), "Host discovery disabled")
+			}
+		})
+	}
 }
