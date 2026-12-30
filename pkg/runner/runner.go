@@ -2275,7 +2275,7 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 	if incremental {
 		return
 	}
-	r.outputDeadHosts(file, &csvFileHeaderEnabled)
+	r.outputDeadHosts(file, &csvStdoutHeaderEnabled, &csvFileHeaderEnabled)
 	r.outputPortStates(r.portStates(scanResults), file, &csvStdoutHeaderEnabled, &csvFileHeaderEnabled)
 
 	r.writeNmapFormats(scanResults)
@@ -2287,7 +2287,7 @@ func (r *Runner) writeOutput(scanResults *result.Result, completed *result.HostR
 // scans. In plain-text mode it logs an informational line only (keeping the
 // machine-readable stdout/file streams limited to alive hosts); JSON and CSV
 // modes emit a dedicated record flagged with is_dead_host.
-func (r *Runner) outputDeadHosts(file *os.File, csvFileHeaderEnabled *bool) {
+func (r *Runner) outputDeadHosts(file *os.File, csvStdoutHeaderEnabled, csvFileHeaderEnabled *bool) {
 	if !r.options.ShowDeadHosts || !r.scanner.HostDiscoveryResults.HasDeadHosts() {
 		return
 	}
@@ -2317,28 +2317,37 @@ func (r *Runner) outputDeadHosts(file *os.File, csvFileHeaderEnabled *bool) {
 				data.Host = host
 			}
 
-			buffer := bytes.Buffer{}
+			var stdoutBuffer, fileBuffer bytes.Buffer
 			if r.options.JSON {
 				b, err := data.JSON(r.options.ExcludeOutputFields)
 				if err != nil {
 					continue
 				}
-				_, _ = fmt.Fprintf(&buffer, "%s\n", b)
+				_, _ = fmt.Fprintf(&stdoutBuffer, "%s\n", b)
+				fileBuffer = stdoutBuffer
 			} else {
-				writer := csv.NewWriter(&buffer)
+				stdoutWriter := csv.NewWriter(&stdoutBuffer)
+				if *csvStdoutHeaderEnabled {
+					_ = writeCSVHeaders(data, stdoutWriter, r.options.ExcludeOutputFields)
+					*csvStdoutHeaderEnabled = false
+				}
+				_ = writeCSVRow(data, stdoutWriter, r.options.ExcludeOutputFields)
+				stdoutWriter.Flush()
+
+				fileWriter := csv.NewWriter(&fileBuffer)
 				if *csvFileHeaderEnabled {
-					_ = writeCSVHeaders(data, writer, r.options.ExcludeOutputFields)
+					_ = writeCSVHeaders(data, fileWriter, r.options.ExcludeOutputFields)
 					*csvFileHeaderEnabled = false
 				}
-				_ = writeCSVRow(data, writer, r.options.ExcludeOutputFields)
-				writer.Flush()
+				_ = writeCSVRow(data, fileWriter, r.options.ExcludeOutputFields)
+				fileWriter.Flush()
 			}
 
 			if !r.options.DisableStdout {
-				gologger.Silent().Msgf("%s", buffer.String())
+				gologger.Silent().Msgf("%s", stdoutBuffer.String())
 			}
 			if file != nil {
-				if _, err := file.WriteString(buffer.String()); err != nil {
+				if _, err := file.WriteString(fileBuffer.String()); err != nil {
 					gologger.Error().Msgf("Could not write dead host %s to file: %s\n", deadIP, err)
 				}
 			}
