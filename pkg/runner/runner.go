@@ -170,7 +170,7 @@ type Target struct {
 func NewRunner(options *Options) (*Runner, error) {
 	options.configureOutput()
 
-	// automatically disable host discovery when less than two ports for scan are provided
+	// automatically disable host discovery when no more than two ports for scan are provided
 	ports, err := ParsePorts(options)
 	if err != nil {
 		return nil, fmt.Errorf("could not parse ports: %s", err)

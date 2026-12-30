@@ -358,9 +358,9 @@ func (options *Options) configureOutput() {
 // ConfigureHostDiscovery enables default probes if none is specified
 // but host discovery option was requested
 func (options *Options) configureHostDiscovery(ports []*port.Port) {
-	// if less than two ports are specified as input, reduce time and scan directly
-	if len(ports) <= 2 {
-		gologger.Info().Msgf("Host discovery disabled: less than two ports were specified")
+	// if no more than two ports are specified as input, reduce time and scan directly
+	if len(ports) <= 2 && options.WithHostDiscovery && !options.OnlyHostDiscovery {
+		gologger.Info().Msgf("Host discovery disabled: no more than two ports were specified")
 		options.WithHostDiscovery = false
 	}
 	if options.shouldDiscoverHosts() && !options.hasProbes() {
