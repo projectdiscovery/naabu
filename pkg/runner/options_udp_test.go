@@ -20,8 +20,13 @@ func TestHasUDPPorts(t *testing.T) {
 		{name: "empty", opts: Options{}, want: false},
 		{name: "tcp only", opts: Options{Ports: "80,443"}, want: false},
 		{name: "udp inline", opts: Options{Ports: "u:53"}, want: true},
+		{name: "udp inline uppercase", opts: Options{Ports: "U:53"}, want: true},
 		{name: "mixed", opts: Options{Ports: "80,u:53,443"}, want: true},
+		{name: "mixed uppercase", opts: Options{Ports: "80,U:53,443"}, want: true},
+		{name: "carried uppercase udp", opts: Options{Ports: "U:53,111"}, want: true},
+		{name: "tcp prefix only", opts: Options{Ports: "T:80,443"}, want: false},
 		{name: "ports file udp", opts: Options{PortsFile: []string{"80", "u:123"}}, want: true},
+		{name: "ports file udp uppercase", opts: Options{PortsFile: []string{"80", "U:123"}}, want: true},
 		{name: "ports file tcp", opts: Options{PortsFile: []string{"80", "443"}}, want: false},
 	}
 	for _, tt := range tests {

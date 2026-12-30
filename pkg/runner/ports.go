@@ -148,6 +148,13 @@ func excludePorts(options *Options, ports []*port.Port) ([]*port.Port, error) {
 
 func parsePortsSlice(ranges []string) ([]*port.Port, error) {
 	var ports []*port.Port
+	// Uppercase nmap prefixes (U:, T:) apply until the next uppercase
+	// qualifier, including across comma-separated segments. Lowercase
+	// prefixes (u:, t:) stay on their own segment so existing lists such
+	// as u:53,80 keep treating 80 as TCP. A lowercase prefix does not
+	// change the carried uppercase protocol, which resumes on the next
+	// unprefixed segment.
+	carriedProtocol := protocol.TCP
 	for _, r := range ranges {
 		for _, segment := range strings.Split(r, ",") {
 			segment = strings.TrimSpace(segment)
@@ -155,10 +162,24 @@ func parsePortsSlice(ranges []string) ([]*port.Port, error) {
 				continue
 			}
 
-			portProtocol := protocol.TCP
-			if strings.HasPrefix(segment, "u:") {
-				portProtocol = protocol.UDP
-				segment = strings.TrimPrefix(segment, "u:")
+			portProtocol := carriedProtocol
+			if len(segment) >= 2 && segment[1] == ':' {
+				switch segment[0] {
+				case 'U':
+					carriedProtocol = protocol.UDP
+					portProtocol = protocol.UDP
+					segment = segment[2:]
+				case 'T':
+					carriedProtocol = protocol.TCP
+					portProtocol = protocol.TCP
+					segment = segment[2:]
+				case 'u':
+					portProtocol = protocol.UDP
+					segment = segment[2:]
+				case 't':
+					portProtocol = protocol.TCP
+					segment = segment[2:]
+				}
 			}
 
 			if strings.Contains(segment, "-") {
