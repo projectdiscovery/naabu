@@ -181,7 +181,7 @@ match ssh m|^SSH-([\d.]+)-OpenSSH[_-]([\w._-]+)| p/OpenSSH/ v/$2/ i/protocol $1/
 	if result.Info != "protocol 2.0" {
 		t.Errorf("expected info 'protocol 2.0', got %q", result.Info)
 	}
-	if len(result.CPEs) != 1 || result.CPEs[0] != "cpe:/a:openbsd:openssh:8.9p1/" {
+	if len(result.CPEs) != 1 || result.CPEs[0] != "cpe:/a:openbsd:openssh:8.9p1" {
 		t.Errorf("unexpected CPEs: %v", result.CPEs)
 	}
 }
@@ -309,7 +309,7 @@ match test m=^hello= p/Test/
 func TestParseMatchCPEs(t *testing.T) {
 	input := `
 Probe TCP NULL q||
-match http m|^HTTP| p/Apache/ v/$1/ cpe:/a:apache:httpd:$1/ cpe:/o:linux:linux_kernel/
+match http m|^HTTP| p/Apache/ v/$1/ cpe:/a:apache:httpd:$1/ cpe:/o:linux:linux_kernel/a
 `
 	db, err := ParseProbes(strings.NewReader(input))
 	if err != nil {
@@ -320,10 +320,10 @@ match http m|^HTTP| p/Apache/ v/$1/ cpe:/a:apache:httpd:$1/ cpe:/o:linux:linux_k
 	if len(m.CPEs) != 2 {
 		t.Fatalf("expected 2 CPEs, got %d: %v", len(m.CPEs), m.CPEs)
 	}
-	if m.CPEs[0] != "cpe:/a:apache:httpd:$1/" {
+	if m.CPEs[0] != "cpe:/a:apache:httpd:$1" {
 		t.Errorf("unexpected CPE[0]: %q", m.CPEs[0])
 	}
-	if m.CPEs[1] != "cpe:/o:linux:linux_kernel/" {
+	if m.CPEs[1] != "cpe:/o:linux:linux_kernel" {
 		t.Errorf("unexpected CPE[1]: %q", m.CPEs[1])
 	}
 }
