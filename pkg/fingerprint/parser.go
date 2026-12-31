@@ -471,15 +471,19 @@ func parseMatchFields(s string, m *Match) {
 	}
 }
 
+// extractCPE reads a cpe:/<name>/[a] field. The slash after the name only
+// closes the field, it is not part of the CPE.
 func extractCPE(s string) (cpe, rest string) {
-	i := 4
-	for i < len(s) {
-		if s[i] == ' ' {
-			return s[:i], s[i+1:]
+	const prefix = "cpe:/"
+	if strings.HasPrefix(s, prefix) {
+		if i := strings.IndexByte(s[len(prefix):], '/'); i >= 0 {
+			end := len(prefix) + i
+			_, rest, _ = strings.Cut(s[end:], " ")
+			return s[:end], rest
 		}
-		i++
 	}
-	return s, ""
+	cpe, rest, _ = strings.Cut(s, " ")
+	return cpe, rest
 }
 
 func extractDelimitedField(s, delim string) (value, rest string) {
