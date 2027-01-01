@@ -547,6 +547,10 @@ func (mr *MatchResult) withBanner(response []byte) *MatchResult {
 	return &cp
 }
 
+// maxProbeResponseBytes bounds how much of a single service banner is buffered
+// and repeatedly scanned against probe regexes before stopping the read.
+const maxProbeResponseBytes = 64 * 1024
+
 // readResponseWithEarlyMatch accumulates data from the connection, trying
 // pattern matching after each chunk. If any hard match succeeds, it returns
 // immediately without the follow-up read delay — banner services (SSH, FTP,
@@ -556,16 +560,20 @@ func (e *Engine) readResponseWithEarlyMatch(conn net.Conn, waitTimeout time.Dura
 	buf := make([]byte, 65535)
 
 	gotData := false
-	for {
+	for len(response) < maxProbeResponseBytes {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			break
 		}
 
+		readBuf := buf
+		if left := maxProbeResponseBytes - len(response); left < len(readBuf) {
+			readBuf = readBuf[:left]
+		}
 		_ = conn.SetReadDeadline(time.Now().Add(remaining))
-		n, err := conn.Read(buf)
+		n, err := conn.Read(readBuf)
 		if n > 0 {
-			response = append(response, buf[:n]...)
+			response = append(response, readBuf[:n]...)
 			gotData = true
 
 			for _, matches := range matchSets {
