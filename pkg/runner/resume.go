@@ -38,6 +38,7 @@ type ResumeCfg struct {
 	// of the (host, port) space and cannot tell a silent host from an unprobed
 	// one. See enableFilteredCount.
 	resumed bool
+	seedSet bool
 }
 
 // NewResumeCfg creates a new scan progression structure
@@ -79,6 +80,7 @@ func (resumeCfg *ResumeCfg) ConfigureResume() error {
 		return err
 	}
 	resumeCfg.resumed = true
+	resumeCfg.seedSet = true
 	return nil
 }
 
