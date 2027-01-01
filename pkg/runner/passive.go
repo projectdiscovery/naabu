@@ -85,6 +85,30 @@ type passiveService struct {
 	secrets []string
 }
 
+// proxyPasswordSecrets collects raw and URL-escaped proxy passwords from both
+// the resolved proxy URL and -proxy-auth so error logs never expose them.
+func proxyPasswordSecrets(proxyURL, proxyAuth string) []string {
+	var out []string
+	add := func(pass string) {
+		if pass == "" {
+			return
+		}
+		out = append(out, pass, url.QueryEscape(pass), url.PathEscape(pass))
+		if enc := strings.TrimPrefix(url.UserPassword("", pass).String(), ":"); enc != "" {
+			out = append(out, enc)
+		}
+	}
+	if u, err := url.Parse(proxyURL); err == nil && u.User != nil {
+		if pass, ok := u.User.Password(); ok {
+			add(pass)
+		}
+	}
+	if _, pass, ok := strings.Cut(proxyAuth, ":"); ok {
+		add(pass)
+	}
+	return out
+}
+
 // redact removes the API keys from err.
 func (service *passiveService) redact(err error) string {
 	msg := err.Error()
@@ -143,12 +167,16 @@ func buildPassiveService(options *Options, names []string, keys sources.Keys) (*
 		}
 		service.agents = append(service.agents, source.agent)
 	}
-	session, err := sources.NewSession(&keys, options.Retries, 30, 10, names, time.Minute, passiveProxyURL(options))
+	proxyURL := passiveProxyURL(options)
+	session, err := sources.NewSession(&keys, options.Retries, 30, 10, names, time.Minute, proxyURL)
 	if err != nil {
 		return nil, err
 	}
 	service.session = session
-	service.secrets = []string{keys.Shodan, keys.FofaKey, url.QueryEscape(keys.Shodan), url.QueryEscape(keys.FofaKey)}
+	service.secrets = append(
+		[]string{keys.Shodan, keys.FofaKey, url.QueryEscape(keys.Shodan), url.QueryEscape(keys.FofaKey)},
+		proxyPasswordSecrets(proxyURL, options.ProxyAuth)...,
+	)
 	return service, nil
 }
 

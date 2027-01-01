@@ -143,3 +143,28 @@ func TestQueryPassiveSourcesTransport(t *testing.T) {
 	}
 	require.Equal(t, map[string]bool{"53/udp": true, "22/tcp": true, "80/tcp": true}, got)
 }
+
+func TestPassiveServiceRedactsProxyCredentials(t *testing.T) {
+	service, err := buildPassiveService(
+		&Options{Proxy: "127.0.0.1:1080", ProxyAuth: "alice:p@ss word!"},
+		[]string{"shodan"},
+		sources.Keys{Shodan: "shodankey"},
+	)
+	require.NoError(t, err)
+	msg := service.redact(errors.New(`Get "https://api.shodan.io/shodan/host/search?key=shodankey": proxyconnect tcp: socks5://alice:p%40ss%20word%21@127.0.0.1:1080: connection refused`))
+	require.NotContains(t, msg, "shodankey")
+	require.NotContains(t, msg, "p%40ss%20word%21")
+	require.NotContains(t, msg, "p@ss word!")
+	require.Contains(t, msg, "alice:[redacted]@127.0.0.1:1080")
+
+	embedded, err := buildPassiveService(
+		&Options{Proxy: "socks5://bob:s3cr3t%2Fpass@127.0.0.1:1080"},
+		[]string{"shodan"},
+		sources.Keys{Shodan: "shodankey"},
+	)
+	require.NoError(t, err)
+	emsg := embedded.redact(errors.New(`proxyconnect tcp: socks5://bob:s3cr3t%2Fpass@127.0.0.1:1080: connection refused`))
+	require.NotContains(t, emsg, "s3cr3t%2Fpass")
+	require.NotContains(t, emsg, "s3cr3t/pass")
+	require.Contains(t, emsg, "bob:[redacted]@127.0.0.1:1080")
+}
