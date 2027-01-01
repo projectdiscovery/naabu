@@ -168,7 +168,6 @@ func TestPassiveServiceRedactsProxyCredentials(t *testing.T) {
 	require.NotContains(t, emsg, "s3cr3t/pass")
 	require.Contains(t, emsg, "bob:[redacted]@127.0.0.1:1080")
 
-
 	shortPass, err := buildPassiveService(
 		&Options{Proxy: "127.0.0.1:1080", ProxyAuth: "alice:e"},
 		[]string{"shodan"},
@@ -180,4 +179,15 @@ func TestPassiveServiceRedactsProxyCredentials(t *testing.T) {
 	require.NotContains(t, smsg, "[r[")
 	require.Contains(t, smsg, ":[redacted]@127.0.0.1:1080")
 	require.Less(t, len(smsg), 256)
+
+	overlap, err := buildPassiveService(
+		&Options{Proxy: "127.0.0.1:1080", ProxyAuth: "alice:key=a"},
+		[]string{"shodan"},
+		sources.Keys{Shodan: "abcdef0123456789abcdef0123456789"},
+	)
+	require.NoError(t, err)
+	omsg := overlap.redact(errors.New("https://api.shodan.io/shodan/host/search?key=abcdef0123456789abcdef0123456789"))
+	require.NotContains(t, omsg, "abcdef0123456789abcdef0123456789")
+	require.NotContains(t, omsg, "bcdef0123456789")
+	require.Contains(t, omsg, "?[redacted]")
 }

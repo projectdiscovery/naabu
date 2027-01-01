@@ -109,36 +109,57 @@ func proxyPasswordSecrets(proxyURL, proxyAuth string) []string {
 	return out
 }
 
-// redact removes the API keys from err in a single pass so replacement markers
-// are never rescanned when a credential matches characters in "[redacted]".
+// redact removes all secret occurrences from err in a single pass by merging
+// overlapping spans first, so neither inserted "[redacted]" markers nor
+// overlapping credentials (e.g. "key=a" and "abcdef...") leave secrets exposed.
 func (service *passiveService) redact(err error) string {
-	seen := make(map[string]struct{}, len(service.secrets))
-	uniq := make([]string, 0, len(service.secrets))
+	msg := err.Error()
+	type span struct{ start, end int }
+	var spans []span
 	for _, secret := range service.secrets {
 		if secret == "" {
 			continue
 		}
-		if _, ok := seen[secret]; ok {
+		for offset := 0; offset <= len(msg)-len(secret); {
+			idx := strings.Index(msg[offset:], secret)
+			if idx < 0 {
+				break
+			}
+			start := offset + idx
+			spans = append(spans, span{start: start, end: start + len(secret)})
+			offset = start + 1
+		}
+	}
+	if len(spans) == 0 {
+		return msg
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].start != spans[j].start {
+			return spans[i].start < spans[j].start
+		}
+		return spans[i].end < spans[j].end
+	})
+	merged := spans[:1]
+	for _, s := range spans[1:] {
+		last := &merged[len(merged)-1]
+		if s.start <= last.end {
+			if s.end > last.end {
+				last.end = s.end
+			}
 			continue
 		}
-		seen[secret] = struct{}{}
-		uniq = append(uniq, secret)
+		merged = append(merged, s)
 	}
-	if len(uniq) == 0 {
-		return err.Error()
+	var b strings.Builder
+	b.Grow(len(msg))
+	pos := 0
+	for _, s := range merged {
+		b.WriteString(msg[pos:s.start])
+		b.WriteString("[redacted]")
+		pos = s.end
 	}
-	// Longest first so URL-escaped forms match before shorter substrings.
-	sort.Slice(uniq, func(i, j int) bool {
-		if len(uniq[i]) != len(uniq[j]) {
-			return len(uniq[i]) > len(uniq[j])
-		}
-		return uniq[i] < uniq[j]
-	})
-	args := make([]string, 0, len(uniq)*2)
-	for _, secret := range uniq {
-		args = append(args, secret, "[redacted]")
-	}
-	return strings.NewReplacer(args...).Replace(err.Error())
+	b.WriteString(msg[pos:])
+	return b.String()
 }
 
 // passiveProxyURL turns -proxy and -proxy-auth into the URL the provider
