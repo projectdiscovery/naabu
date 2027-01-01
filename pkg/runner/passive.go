@@ -109,15 +109,36 @@ func proxyPasswordSecrets(proxyURL, proxyAuth string) []string {
 	return out
 }
 
-// redact removes the API keys from err.
+// redact removes the API keys from err in a single pass so replacement markers
+// are never rescanned when a credential matches characters in "[redacted]".
 func (service *passiveService) redact(err error) string {
-	msg := err.Error()
+	seen := make(map[string]struct{}, len(service.secrets))
+	uniq := make([]string, 0, len(service.secrets))
 	for _, secret := range service.secrets {
-		if secret != "" {
-			msg = strings.ReplaceAll(msg, secret, "[redacted]")
+		if secret == "" {
+			continue
 		}
+		if _, ok := seen[secret]; ok {
+			continue
+		}
+		seen[secret] = struct{}{}
+		uniq = append(uniq, secret)
 	}
-	return msg
+	if len(uniq) == 0 {
+		return err.Error()
+	}
+	// Longest first so URL-escaped forms match before shorter substrings.
+	sort.Slice(uniq, func(i, j int) bool {
+		if len(uniq[i]) != len(uniq[j]) {
+			return len(uniq[i]) > len(uniq[j])
+		}
+		return uniq[i] < uniq[j]
+	})
+	args := make([]string, 0, len(uniq)*2)
+	for _, secret := range uniq {
+		args = append(args, secret, "[redacted]")
+	}
+	return strings.NewReplacer(args...).Replace(err.Error())
 }
 
 // passiveProxyURL turns -proxy and -proxy-auth into the URL the provider

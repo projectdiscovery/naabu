@@ -167,4 +167,17 @@ func TestPassiveServiceRedactsProxyCredentials(t *testing.T) {
 	require.NotContains(t, emsg, "s3cr3t%2Fpass")
 	require.NotContains(t, emsg, "s3cr3t/pass")
 	require.Contains(t, emsg, "bob:[redacted]@127.0.0.1:1080")
+
+
+	shortPass, err := buildPassiveService(
+		&Options{Proxy: "127.0.0.1:1080", ProxyAuth: "alice:e"},
+		[]string{"shodan"},
+		sources.Keys{Shodan: "shodankey"},
+	)
+	require.NoError(t, err)
+	smsg := shortPass.redact(errors.New(`proxyconnect tcp: socks5://alice:e@127.0.0.1:1080: dial tcp 127.0.0.1:1080: connection refused`))
+	require.NotContains(t, smsg, "alice:e@")
+	require.NotContains(t, smsg, "[r[")
+	require.Contains(t, smsg, ":[redacted]@127.0.0.1:1080")
+	require.Less(t, len(smsg), 256)
 }
