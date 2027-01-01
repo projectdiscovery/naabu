@@ -1021,7 +1021,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 				// Sharded nodes must share a seed so their slices are disjoint.
 				currentSeed := r.options.shardSeed(time.Now().UnixNano())
 				r.options.ResumeCfg.RLock()
-				if r.options.ResumeCfg.Seed > 0 {
+				if r.options.ResumeCfg.seedSet || r.options.ResumeCfg.Seed != 0 || r.options.ResumeCfg.Index != 0 {
 					currentSeed = r.options.ResumeCfg.Seed
 				}
 				r.options.ResumeCfg.RUnlock()
@@ -1030,6 +1030,7 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 				r.options.ResumeCfg.Lock()
 				r.options.ResumeCfg.Retry = currentRetry
 				r.options.ResumeCfg.Seed = currentSeed
+				r.options.ResumeCfg.seedSet = true
 				r.options.ResumeCfg.Unlock()
 
 				// Scan in priority tiers, permuting within each tier rather than
@@ -1205,9 +1206,8 @@ func (r *Runner) RunEnumeration(pctx context.Context) error {
 				r.wgscan.Wait()
 
 				r.options.ResumeCfg.Lock()
-				if r.options.ResumeCfg.Seed > 0 {
-					r.options.ResumeCfg.Seed = 0
-				}
+				r.options.ResumeCfg.Seed = 0
+				r.options.ResumeCfg.seedSet = false
 				if r.options.ResumeCfg.Index > 0 {
 					// zero also the current index as we are restarting the scan
 					r.options.ResumeCfg.Index = 0
