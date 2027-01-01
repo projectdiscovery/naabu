@@ -85,15 +85,81 @@ type passiveService struct {
 	secrets []string
 }
 
-// redact removes the API keys from err.
-func (service *passiveService) redact(err error) string {
-	msg := err.Error()
-	for _, secret := range service.secrets {
-		if secret != "" {
-			msg = strings.ReplaceAll(msg, secret, "[redacted]")
+// proxyPasswordSecrets collects raw and URL-escaped proxy passwords from both
+// the resolved proxy URL and -proxy-auth so error logs never expose them.
+func proxyPasswordSecrets(proxyURL, proxyAuth string) []string {
+	var out []string
+	add := func(pass string) {
+		if pass == "" {
+			return
+		}
+		out = append(out, pass, url.QueryEscape(pass), url.PathEscape(pass))
+		if enc := strings.TrimPrefix(url.UserPassword("", pass).String(), ":"); enc != "" {
+			out = append(out, enc)
 		}
 	}
-	return msg
+	if u, err := url.Parse(proxyURL); err == nil && u.User != nil {
+		if pass, ok := u.User.Password(); ok {
+			add(pass)
+		}
+	}
+	if _, pass, ok := strings.Cut(proxyAuth, ":"); ok {
+		add(pass)
+	}
+	return out
+}
+
+// redact removes all secret occurrences from err in a single pass by merging
+// overlapping spans first, so neither inserted "[redacted]" markers nor
+// overlapping credentials (e.g. "key=a" and "abcdef...") leave secrets exposed.
+func (service *passiveService) redact(err error) string {
+	msg := err.Error()
+	type span struct{ start, end int }
+	var spans []span
+	for _, secret := range service.secrets {
+		if secret == "" {
+			continue
+		}
+		for offset := 0; offset <= len(msg)-len(secret); {
+			idx := strings.Index(msg[offset:], secret)
+			if idx < 0 {
+				break
+			}
+			start := offset + idx
+			spans = append(spans, span{start: start, end: start + len(secret)})
+			offset = start + 1
+		}
+	}
+	if len(spans) == 0 {
+		return msg
+	}
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].start != spans[j].start {
+			return spans[i].start < spans[j].start
+		}
+		return spans[i].end < spans[j].end
+	})
+	merged := spans[:1]
+	for _, s := range spans[1:] {
+		last := &merged[len(merged)-1]
+		if s.start <= last.end {
+			if s.end > last.end {
+				last.end = s.end
+			}
+			continue
+		}
+		merged = append(merged, s)
+	}
+	var b strings.Builder
+	b.Grow(len(msg))
+	pos := 0
+	for _, s := range merged {
+		b.WriteString(msg[pos:s.start])
+		b.WriteString("[redacted]")
+		pos = s.end
+	}
+	b.WriteString(msg[pos:])
+	return b.String()
 }
 
 // passiveProxyURL turns -proxy and -proxy-auth into the URL the provider
@@ -143,12 +209,16 @@ func buildPassiveService(options *Options, names []string, keys sources.Keys) (*
 		}
 		service.agents = append(service.agents, source.agent)
 	}
-	session, err := sources.NewSession(&keys, options.Retries, 30, 10, names, time.Minute, passiveProxyURL(options))
+	proxyURL := passiveProxyURL(options)
+	session, err := sources.NewSession(&keys, options.Retries, 30, 10, names, time.Minute, proxyURL)
 	if err != nil {
 		return nil, err
 	}
 	service.session = session
-	service.secrets = []string{keys.Shodan, keys.FofaKey, url.QueryEscape(keys.Shodan), url.QueryEscape(keys.FofaKey)}
+	service.secrets = append(
+		[]string{keys.Shodan, keys.FofaKey, url.QueryEscape(keys.Shodan), url.QueryEscape(keys.FofaKey)},
+		proxyPasswordSecrets(proxyURL, options.ProxyAuth)...,
+	)
 	return service, nil
 }
 

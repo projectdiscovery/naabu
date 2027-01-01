@@ -143,3 +143,51 @@ func TestQueryPassiveSourcesTransport(t *testing.T) {
 	}
 	require.Equal(t, map[string]bool{"53/udp": true, "22/tcp": true, "80/tcp": true}, got)
 }
+
+func TestPassiveServiceRedactsProxyCredentials(t *testing.T) {
+	service, err := buildPassiveService(
+		&Options{Proxy: "127.0.0.1:1080", ProxyAuth: "alice:p@ss word!"},
+		[]string{"shodan"},
+		sources.Keys{Shodan: "shodankey"},
+	)
+	require.NoError(t, err)
+	msg := service.redact(errors.New(`Get "https://api.shodan.io/shodan/host/search?key=shodankey": proxyconnect tcp: socks5://alice:p%40ss%20word%21@127.0.0.1:1080: connection refused`))
+	require.NotContains(t, msg, "shodankey")
+	require.NotContains(t, msg, "p%40ss%20word%21")
+	require.NotContains(t, msg, "p@ss word!")
+	require.Contains(t, msg, "alice:[redacted]@127.0.0.1:1080")
+
+	embedded, err := buildPassiveService(
+		&Options{Proxy: "socks5://bob:s3cr3t%2Fpass@127.0.0.1:1080"},
+		[]string{"shodan"},
+		sources.Keys{Shodan: "shodankey"},
+	)
+	require.NoError(t, err)
+	emsg := embedded.redact(errors.New(`proxyconnect tcp: socks5://bob:s3cr3t%2Fpass@127.0.0.1:1080: connection refused`))
+	require.NotContains(t, emsg, "s3cr3t%2Fpass")
+	require.NotContains(t, emsg, "s3cr3t/pass")
+	require.Contains(t, emsg, "bob:[redacted]@127.0.0.1:1080")
+
+	shortPass, err := buildPassiveService(
+		&Options{Proxy: "127.0.0.1:1080", ProxyAuth: "alice:e"},
+		[]string{"shodan"},
+		sources.Keys{Shodan: "shodankey"},
+	)
+	require.NoError(t, err)
+	smsg := shortPass.redact(errors.New(`proxyconnect tcp: socks5://alice:e@127.0.0.1:1080: dial tcp 127.0.0.1:1080: connection refused`))
+	require.NotContains(t, smsg, "alice:e@")
+	require.NotContains(t, smsg, "[r[")
+	require.Contains(t, smsg, ":[redacted]@127.0.0.1:1080")
+	require.Less(t, len(smsg), 256)
+
+	overlap, err := buildPassiveService(
+		&Options{Proxy: "127.0.0.1:1080", ProxyAuth: "alice:key=a"},
+		[]string{"shodan"},
+		sources.Keys{Shodan: "abcdef0123456789abcdef0123456789"},
+	)
+	require.NoError(t, err)
+	omsg := overlap.redact(errors.New("https://api.shodan.io/shodan/host/search?key=abcdef0123456789abcdef0123456789"))
+	require.NotContains(t, omsg, "abcdef0123456789abcdef0123456789")
+	require.NotContains(t, omsg, "bcdef0123456789")
+	require.Contains(t, omsg, "?[redacted]")
+}
