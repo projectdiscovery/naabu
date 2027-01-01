@@ -60,6 +60,9 @@ func runFunctionalTests() error {
 			fmt.Printf("%s Test \"%s\" passed!\n", success, text)
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return errors.Wrap(err, "could not read test cases")
+	}
 	return nil
 }
 
