@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/projectdiscovery/gologger"
@@ -196,6 +197,14 @@ func (r *Runner) AddTarget(target string) error {
 
 	host, port, hasPort := getPort(target)
 
+	// Passive mode looks up the host, not the input port, and filters the
+	// results by the excluded ports itself.
+	isPassive := r.options.Stream && r.options.Passive
+	if hasPort && !r.options.hasPortList() && !isPassive && r.isPortExcluded(port) {
+		gologger.Warning().Msgf("Skipping target %s as port %s was excluded\n", target, port)
+		return nil
+	}
+
 	// A non-IP host means real hostname output mapping is required, so the
 	// output path must consult the IP->hostname store. Pure IP/CIDR/ASN scans
 	// never reach here and keep the flag false, enabling the no-store fast path.
@@ -270,6 +279,17 @@ func (r *Runner) AddTarget(target string) error {
 	}
 
 	return nil
+}
+
+// isPortExcluded reports whether the exclusions cover the port of a host:port
+// target, which is always scanned over TCP.
+func (r *Runner) isPortExcluded(targetPort string) bool {
+	number, err := strconv.Atoi(targetPort)
+	if err != nil {
+		return false
+	}
+	_, excluded := r.excludedTCPPorts[number]
+	return excluded
 }
 
 // addCIDR adds the parts of network that are not excluded and reports whether

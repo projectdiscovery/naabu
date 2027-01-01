@@ -65,6 +65,9 @@ type Runner struct {
 	stats          *clistats.Statistics
 	streamChannel  chan Target
 	excludedIpsNP  *networkpolicy.NetworkPolicy
+	// excludedTCPPorts holds the TCP ports from -ep, checked for the port of
+	// each host:port target. See isPortExcluded.
+	excludedTCPPorts map[int]struct{}
 	// countFiltered is set when -port-state can derive filtered ports; see
 	// enableFilteredCount. It is atomic because the raw SYN drop hook reads it
 	// from the transport worker while RunEnumeration sets it.
@@ -276,6 +279,18 @@ func NewRunner(options *Options) (*Runner, error) {
 		return nil, err
 	}
 	runner.excludedIpsNP = excludedIpsNP
+
+	excludedPorts, err := parsePortsSlice(options.ExcludePorts)
+	if err != nil {
+		return nil, fmt.Errorf("could not read exclusion ports: %s", err)
+	}
+	runner.excludedTCPPorts = make(map[int]struct{})
+	for _, p := range excludedPorts {
+		if p.Protocol == protocol.TCP {
+			runner.excludedTCPPorts[p.Port] = struct{}{}
+		}
+	}
+
 	runner.streamChannel = make(chan Target)
 
 	// Bounded LRU for output de-duplication of ip:port (and host:port) lines.
