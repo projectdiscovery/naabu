@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"fmt"
 	"log"
 	"net"
 	"os"
@@ -264,6 +265,75 @@ func TestAddTargetActiveStreamEmitsSingleRecord(t *testing.T) {
 			require.Equal(t, []Target{tt.want}, got)
 		})
 	}
+}
+
+// TestAddTargetHostPortHonorsExcludedPorts ensures that the port of a host:port
+// target is not scanned when it is excluded, and that the host is not scanned on
+// the default ports instead.
+func TestAddTargetHostPortHonorsExcludedPorts(t *testing.T) {
+	tests := map[string]struct {
+		target  string
+		ports   string
+		exclude []string
+		want    []string
+	}{
+		"port excluded":          {target: "192.0.2.6:8443", exclude: []string{"8443"}},
+		"port in excluded range": {target: "192.0.2.6:8443", exclude: []string{"80", "8000-9000"}},
+		"url port excluded":      {target: "https://192.0.2.6:8443/login", exclude: []string{"8443"}},
+		"ipv6 port excluded":     {target: "[2001:db8::6]:8443", exclude: []string{"8443"}},
+		"other port excluded":    {target: "192.0.2.6:8443", exclude: []string{"443"}, want: []string{"192.0.2.6:8443"}},
+		"udp port excluded":      {target: "192.0.2.6:8443", exclude: []string{"u:8443"}, want: []string{"192.0.2.6:8443"}},
+		"port list given":        {target: "192.0.2.6:8443", ports: "80,8443", exclude: []string{"8443"}, want: []string{"192.0.2.6/32"}},
+		"url without port":       {target: "https://192.0.2.6/", exclude: []string{"443"}, want: []string{"192.0.2.6/32"}},
+	}
+	for name, tt := range tests {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/stream=%t", name, stream), func(t *testing.T) {
+				logged := captureLog(t)
+				r := newTestRunner(t, &Options{Ports: tt.ports, ExcludePorts: tt.exclude, Stream: stream})
+				r.streamChannel = make(chan Target, 2)
+
+				require.NoError(t, r.AddTarget(tt.target))
+				close(r.streamChannel)
+
+				var got []string
+				if stream {
+					for target := range r.streamChannel {
+						got = append(got, target.Cidr+joinHostPort(target.Ip, target.Port))
+					}
+				} else {
+					cidrs, hostPorts := r.getPreprocessedIps()
+					for _, cidr := range cidrs {
+						got = append(got, cidr.String())
+					}
+					got = append(got, hostPorts...)
+				}
+				require.Equal(t, tt.want, got)
+				if len(tt.want) == 0 {
+					require.Contains(t, logged.String(), "as port 8443 was excluded")
+				} else {
+					require.NotContains(t, logged.String(), "Skipping")
+				}
+			})
+		}
+	}
+}
+
+// TestAddTargetPassiveKeepsHostOfExcludedPort ensures that passive mode still
+// looks up the host: its results are not limited to the port of the target, and
+// excluded ports are removed from them later. Without Stream, which only the
+// command line sets for Passive, the run is an active scan.
+func TestAddTargetPassiveKeepsHostOfExcludedPort(t *testing.T) {
+	r := newTestRunner(t, &Options{Passive: true, Stream: true, ExcludePorts: []string{"8443"}})
+	r.streamChannel = make(chan Target, 2)
+	require.NoError(t, r.AddTarget("192.0.2.6:8443"))
+	close(r.streamChannel)
+	require.Equal(t, Target{Ip: "192.0.2.6", Port: "8443"}, <-r.streamChannel)
+
+	r = newTestRunner(t, &Options{Passive: true, ExcludePorts: []string{"8443"}})
+	require.NoError(t, r.AddTarget("192.0.2.6:8443"))
+	_, hostPorts := r.getPreprocessedIps()
+	require.Empty(t, hostPorts)
 }
 
 func TestAddTargetExcludedIPNamesHost(t *testing.T) {

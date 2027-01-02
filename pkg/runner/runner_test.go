@@ -1381,6 +1381,40 @@ func TestNewRunner_ScanTypeSyncMatchesScanner(t *testing.T) {
 		"runner options and scanner scan type should always match")
 }
 
+// TestExcludedHostPortTargetIsNotScanned ensures that a host:port target whose
+// port is excluded is left out while the other targets are scanned.
+func TestExcludedHostPortTargetIsNotScanned(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stream=%t", stream), func(t *testing.T) {
+			// both ports are open, so each one that is scanned is in the results
+			var targets []string
+			var ports []*port.Port
+			for range 2 {
+				ln, err := net.Listen("tcp", "127.0.0.1:0")
+				require.NoError(t, err)
+				defer ln.Close() //nolint:errcheck
+				targets = append(targets, ln.Addr().String())
+				ports = append(ports, &port.Port{Port: ln.Addr().(*net.TCPAddr).Port, Protocol: protocol.TCP})
+			}
+
+			r, err := NewRunner(&Options{
+				Host:         targets,
+				ExcludePorts: []string{strconv.Itoa(ports[1].Port)},
+				ScanType:     ConnectScan,
+				Stream:       stream,
+				Rate:         100,
+				Timeout:      time.Second,
+			})
+			require.NoError(t, err)
+			defer func() { _ = r.Close() }()
+			require.NoError(t, r.RunEnumeration(context.Background()))
+
+			require.True(t, r.scanner.ScanResults.IPHasPort("127.0.0.1", ports[0]))
+			require.False(t, r.scanner.ScanResults.IPHasPort("127.0.0.1", ports[1]))
+		})
+	}
+}
+
 // TestStreamSkipsExcludedIps verifies that both stream code paths drop the ips
 // of a CIDR target that match the exclude list instead of probing them.
 func TestStreamSkipsExcludedIps(t *testing.T) {
